@@ -13,7 +13,7 @@ Protected by Supabase Auth. All changes auto-revalidate the live site.
 # Copy the fiixup-admin folder here, then:
 
 cd fiixup-admin
-npm install
+npm ci
 ```
 
 ---

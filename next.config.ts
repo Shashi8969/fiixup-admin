@@ -1,6 +1,9 @@
 import type { NextConfig } from 'next'
+import { PHASE_DEVELOPMENT_SERVER } from 'next/constants'
 
-const nextConfig: NextConfig = {
+const nextConfig = (phase: string): NextConfig => ({
+  // A production build must not replace a running dev server's Webpack chunks.
+  distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
   experimental: {
     cpus: 1,
   },
@@ -10,6 +13,6 @@ const nextConfig: NextConfig = {
       { protocol: 'https', hostname: 'fiixup.in' },
     ],
   },
-}
+})
 
 export default nextConfig

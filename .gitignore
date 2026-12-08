@@ -1,4 +1,5 @@
 /.env.local
 /.next
+/.next-dev
+/supabase/.temp/
 /node_modules
-/package-lock.json
