@@ -1,13 +1,20 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ElementType } from 'react'
 import { getBrowserClient } from '@/lib/supabase'
 import { showToast } from '@/components/ui/Toast'
+import { LeadDateRange } from '@/components/leads/LeadDateRange'
+import { LeadWhatsAppPanel, LeadWhatsAppChat } from '@/components/leads/LeadWhatsAppPanel'
+import { checkLeadWhatsAppSetup, type LeadWhatsAppSetup } from '@/lib/lead-whatsapp-actions'
+import { WHATSAPP_STATUS_LABELS, whatsappNumber } from '@/lib/whatsapp-leads'
+import {
+  DEFAULT_LEAD_FILTERS, INDIA_TIME_ZONE, LEAD_COLUMNS, PAGE_SIZE,
+  indiaDateTime, isMissingTable, queryLeadPage,
+  type InboxView, type LeadCursor, type LeadFilters, type LeadPriority, type LeadRow, type LeadStatus, type WhatsAppFilter,
+} from '@/lib/leads-inbox'
 import {
   AlertCircle,
-  CalendarClock,
-  CheckCircle,
   Clipboard,
   Download,
   ExternalLink,
@@ -19,14 +26,27 @@ import {
   RefreshCw,
   Save,
   Search,
-  ShieldAlert,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 
-type LeadRow = Record<string, unknown>
+function needsFollowUp(lead: LeadRow, now: number) {
+  const followUp = Date.parse(s(lead.follow_up_at))
+  return followUp <= now && !['converted', 'lost', 'spam'].includes(getLeadStatus(lead))
+}
 
-type LeadStatus = 'new' | 'contacted' | 'qualified' | 'converted' | 'lost' | 'spam'
-type LeadPriority = 'low' | 'normal' | 'high' | 'urgent'
+function getSourcePage(lead: LeadRow) {
+  return getLeadPagePath(lead) || 'Unknown page'
+}
+
+function safeWebUrl(value: unknown) {
+  try {
+    const url = new URL(s(value))
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.href
+  } catch {
+    return undefined
+  }
+}
 
 type LeadEditForm = {
   status: LeadStatus
@@ -116,8 +136,7 @@ function toInputDateTime(value: unknown) {
   if (!raw) return ''
   const date = new Date(raw)
   if (Number.isNaN(date.getTime())) return ''
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-  return local.toISOString().slice(0, 16)
+  return indiaDateTime(date).slice(0, 16)
 }
 
 function toDisplayDate(value: unknown) {
@@ -126,20 +145,13 @@ function toDisplayDate(value: unknown) {
   const date = new Date(raw)
   if (Number.isNaN(date.getTime())) return raw
   return date.toLocaleString('en-IN', {
+    timeZone: INDIA_TIME_ZONE,
     day: '2-digit',
     month: 'short',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   })
-}
-
-function toDateOnly(value: unknown) {
-  const raw = s(value)
-  if (!raw) return ''
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toISOString().slice(0, 10)
 }
 
 function statusClass(status: LeadStatus) {
@@ -166,13 +178,6 @@ function phoneToTel(phone: string) {
   return phone.replace(/[^+\d]/g, '')
 }
 
-function phoneToWhatsapp(phone: string) {
-  const digits = phone.replace(/\D/g, '')
-  if (!digits) return ''
-  if (digits.length === 10) return `91${digits}`
-  return digits
-}
-
 function makeEditForm(lead: LeadRow | null): LeadEditForm {
   return {
     status: lead ? getLeadStatus(lead) : 'new',
@@ -184,7 +189,8 @@ function makeEditForm(lead: LeadRow | null): LeadEditForm {
 }
 
 function csvEscape(value: unknown) {
-  const text = s(value).replace(/\r?\n/g, ' ')
+  const raw = s(value).replace(/[\r\n]+/g, ' ')
+  const text = /^\s*[=+@-]|^[\t\u000B\u000C]/.test(raw) ? `'${raw}` : raw
   if (/[",]/.test(text)) return `"${text.replace(/"/g, '""')}"`
   return text
 }
@@ -205,115 +211,133 @@ function buildLeadSummary(lead: LeadRow) {
 
 export default function LeadsPage() {
   const sb = getBrowserClient()
-  const [leads, setLeads] = useState<LeadRow[]>([])
-  const [loading, setLoading] = useState(true)
+  const [listing, setListing] = useState(() => ({
+    filters: DEFAULT_LEAD_FILTERS,
+    cursors: [null] as (LeadCursor | null)[],
+    asOf: new Date().toISOString(),
+  }))
+  const [pageData, setPageData] = useState<{
+    listing: typeof listing
+    includeWhatsApp: boolean
+    leads: LeadRow[]
+    hasMore: boolean
+    total: number | null
+    error: string
+  }>()
+  const [mode, setMode] = useState<'inbox' | 'advanced' | 'whatsapp'>('inbox')
+  const [setup, setSetup] = useState<LeadWhatsAppSetup | null>(null)
+  const [setupLoading, setSetupLoading] = useState(false)
+  const [setupError, setSetupError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [query, setQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState<LeadStatus | 'all'>('all')
-  const [priorityFilter, setPriorityFilter] = useState<LeadPriority | 'all'>('all')
-  const [pageFilter, setPageFilter] = useState('all')
-  const [duplicateFilter, setDuplicateFilter] = useState<'all' | 'duplicates' | 'first_time'>('all')
-  const [dateFilter, setDateFilter] = useState<'all' | 'today' | '7days' | '30days'>('all')
+  const [exporting, setExporting] = useState(false)
+  const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [editForm, setEditForm] = useState<LeadEditForm>(makeEditForm(null))
-  const [tableMissing, setTableMissing] = useState(false)
+  const [draft, setDraft] = useState<{ lead: LeadRow; form: LeadEditForm } | null>(null)
+  const detailsRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const searchPending = search.trim() !== listing.filters.query
+  const { filters, cursors, asOf } = listing
+  const page = cursors.length
+  const cursor = cursors[page - 1]
+  const includeWhatsApp = setup?.queue === 'available'
+  const advanced = mode === 'advanced'
 
-  const fetchLeads = useCallback(async () => {
-    setLoading(true)
-    setTableMissing(false)
-    const { data, error } = await sb
-      .from('leads')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(500)
+  useEffect(() => {
+    const term = search.trim()
+    if (term === filters.query) return
+    const pending = window.setTimeout(() => {
+      setListing((current) => ({
+        filters: { ...current.filters, query: term },
+        cursors: [null],
+        asOf: new Date().toISOString(),
+      }))
+    }, 400)
+    return () => window.clearTimeout(pending)
+  }, [search, filters.query])
 
-    setLoading(false)
+  useEffect(() => {
+    const controller = new AbortController()
 
-    if (error) {
-      setLeads([])
-      setTableMissing(error.message.toLowerCase().includes('could not find') || error.message.toLowerCase().includes('relation'))
-      showToast('error', error.message)
-      return
+    async function load() {
+      const { data, count, error } = await queryLeadPage(sb, {
+        filters, cursor, asOf, includeWhatsApp, signal: controller.signal,
+        limit: PAGE_SIZE + 1, count: !cursor,
+      })
+      if (controller.signal.aborted) return
+      setPageData((previous) => ({
+        listing,
+        includeWhatsApp,
+        leads: data?.slice(0, PAGE_SIZE) ?? [],
+        hasMore: Boolean(data && data.length > PAGE_SIZE),
+        total: count ?? (previous?.listing.filters === filters ? previous.total : null),
+        error: error ? (
+          isMissingTable(error.code) && (includeWhatsApp || filters.whatsapp !== 'all')
+            ? 'WhatsApp queue status is unavailable. Check WhatsApp setup and refresh.'
+            : isMissingTable(error.code) ? 'The Supabase leads table is unavailable.' : 'Could not load leads. Try Refresh.'
+        ) : '',
+      }))
     }
 
-    setLeads((data ?? []) as LeadRow[])
-  }, [sb])
+    void load()
+    return () => controller.abort()
+  }, [sb, listing, filters, cursor, asOf, includeWhatsApp])
 
-  useEffect(() => {
-    fetchLeads()
-  }, [fetchLeads])
+  const loading = pageData?.listing !== listing || pageData.includeWhatsApp !== includeWhatsApp
+  const leads = loading ? [] : pageData.leads
+  const loadError = loading ? '' : pageData.error
+  const hasMore = !loading && pageData.hasMore
+  const total = loading ? null : pageData.total
+  const selectedLead = leads.find((lead) => lead.id === selectedId) ?? leads[0] ?? null
+  const selectedJob = selectedLead?.lead_whatsapp_jobs
+  const savedForm = makeEditForm(selectedLead)
+  const editForm = draft?.lead === selectedLead ? draft.form : savedForm
 
-  const selectedLead = useMemo(() => {
-    if (!selectedId) return leads[0] ?? null
-    return leads.find((lead) => s(lead.id) === selectedId) ?? leads[0] ?? null
-  }, [leads, selectedId])
+  const changeFilters = (changes: Partial<LeadFilters>) => {
+    setListing((current) => ({
+      filters: { ...current.filters, ...changes, query: changes.query ?? search.trim() },
+      cursors: [null],
+      asOf: new Date().toISOString(),
+    }))
+  }
 
-  useEffect(() => {
-    setEditForm(makeEditForm(selectedLead))
-  }, [selectedLead])
+  const editLead = (changes: Partial<LeadEditForm>) => {
+    if (selectedLead) setDraft({ lead: selectedLead, form: { ...editForm, ...changes } })
+  }
 
-  const filteredLeads = useMemo(() => {
-    const term = query.trim().toLowerCase()
-    const now = Date.now()
-    const day = 24 * 60 * 60 * 1000
-
-    return leads.filter((lead) => {
-      const status = getLeadStatus(lead)
-      const priority = getLeadPriority(lead)
-      if (statusFilter !== 'all' && status !== statusFilter) return false
-      if (priorityFilter !== 'all' && priority !== priorityFilter) return false
-      if (pageFilter !== 'all' && getLeadPagePath(lead) !== pageFilter) return false
-      if (duplicateFilter === 'duplicates' && !isDuplicateLead(lead)) return false
-      if (duplicateFilter === 'first_time' && isDuplicateLead(lead)) return false
-
-      if (dateFilter !== 'all') {
-        const created = new Date(s(lead.created_at)).getTime()
-        if (Number.isNaN(created)) return false
-        if (dateFilter === 'today' && toDateOnly(lead.created_at) !== new Date().toISOString().slice(0, 10)) return false
-        if (dateFilter === '7days' && now - created > 7 * day) return false
-        if (dateFilter === '30days' && now - created > 30 * day) return false
+  const checkWhatsApp = async (verify: boolean) => {
+    if (setupLoading) return
+    setSetupLoading(true)
+    setSetupError('')
+    try {
+      const result = await checkLeadWhatsAppSetup(verify)
+      if (!result) {
+        setSetupError('Sign in again to check WhatsApp setup.')
+        return
       }
-
-      if (!term) return true
-      const haystack = [
-        getLeadName(lead),
-        getLeadPhone(lead),
-        s(lead.email),
-        getLeadCity(lead),
-        s(lead.area),
-        getLeadService(lead),
-        getLeadVehicle(lead),
-        s(lead.message),
-        s(lead.form_type),
-        s(lead.normalized_phone),
-        getLeadPagePath(lead),
-        s(lead.page_url),
-      ].join(' ').toLowerCase()
-      return haystack.includes(term)
-    })
-  }, [leads, query, statusFilter, priorityFilter, pageFilter, duplicateFilter, dateFilter])
-
-  const stats = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10)
-    return {
-      total: leads.length,
-      newLeads: leads.filter((lead) => getLeadStatus(lead) === 'new').length,
-      today: leads.filter((lead) => toDateOnly(lead.created_at) === today).length,
-      urgent: leads.filter((lead) => getLeadPriority(lead) === 'urgent' || getLeadPriority(lead) === 'high').length,
-      duplicates: leads.filter(isDuplicateLead).length,
-      converted: leads.filter((lead) => getLeadStatus(lead) === 'converted').length,
+      if (result.queue !== 'available' && filters.whatsapp !== 'all') changeFilters({ whatsapp: 'all' })
+      setSetup(result)
+    } catch {
+      setSetupError('Could not check WhatsApp setup. Try again.')
+    } finally {
+      setSetupLoading(false)
     }
-  }, [leads])
+  }
 
-  const pageOptions = useMemo(() => {
-    return Array.from(new Set(leads.map(getLeadPagePath).filter(Boolean))).sort()
-  }, [leads])
+  const chooseMode = (next: typeof mode) => {
+    setMode(next)
+    if (next === 'whatsapp' && !setup) void checkWhatsApp(false)
+    if (next !== 'whatsapp' && filters.whatsapp !== 'all') changeFilters({ whatsapp: 'all' })
+  }
+
+  const pageOptions = useMemo(() => (
+    Array.from(new Set([...leads.map(getSourcePage), filters.source].filter(Boolean))).sort()
+  ), [leads, filters.source])
 
   const topSourcePages = useMemo(() => {
     const map = new Map<string, { path: string; total: number; newLeads: number; duplicates: number; lastLeadAt: string }>()
 
     leads.forEach((lead) => {
-      const path = getLeadPagePath(lead) || 'Unknown page'
+      const path = getSourcePage(lead)
       const current = map.get(path) || {
         path,
         total: 0,
@@ -365,70 +389,112 @@ export default function LeadsPage() {
     return Array.from(map.values()).filter((item) => item.total > 1).sort((a, b) => b.total - a.total).slice(0, 6)
   }, [leads])
 
-  const updateLead = async () => {
-    if (!selectedLead?.id) return
+  const updateLead = async (quickStatus?: LeadStatus) => {
+    if (!selectedLead?.id || saving) return
+    const id = s(selectedLead.id)
+    const status = quickStatus ?? editForm.status
+    const payload: Record<string, unknown> = { status }
+    if (!quickStatus) {
+      const followUpAt = editForm.follow_up_at ? new Date(`${editForm.follow_up_at}+05:30`) : null
+      if (followUpAt && Number.isNaN(followUpAt.getTime())) {
+        showToast('error', 'Enter a valid follow-up date and time.')
+        return
+      }
+      Object.assign(payload, {
+        priority: editForm.priority,
+        notes: editForm.notes.trim() || null,
+        assigned_to: editForm.assigned_to.trim() || null,
+        follow_up_at: followUpAt?.toISOString() ?? null,
+      })
+    }
 
+    if (['contacted', 'qualified', 'converted'].includes(status) && !selectedLead.last_contacted_at) {
+      payload.last_contacted_at = new Date().toISOString()
+    }
     setSaving(true)
-    const payload: Record<string, unknown> = {
-      status: editForm.status,
-      priority: editForm.priority,
-      notes: editForm.notes.trim() || null,
-      assigned_to: editForm.assigned_to.trim() || null,
-      follow_up_at: editForm.follow_up_at ? new Date(editForm.follow_up_at).toISOString() : null,
-      updated_at: new Date().toISOString(),
+    try {
+      const { data, error } = await sb.from('leads').update(payload).eq('id', id).select(LEAD_COLUMNS).maybeSingle()
+      if (error || !data) {
+        showToast('error', 'Could not update the lead. Refresh and try again.')
+        return
+      }
+      const leavesView =
+        (filters.view === 'new' && data.status !== 'new') ||
+        (filters.view === 'due' && !needsFollowUp(data, Date.parse(asOf))) ||
+        (filters.status !== 'all' && data.status !== filters.status) ||
+        (filters.priority !== 'all' && data.priority !== filters.priority)
+      if (leavesView) {
+        setListing((current) => current === listing ? { ...current, cursors: [null] } : current)
+      } else {
+        setPageData((current) => current && {
+          ...current, leads: current.leads.map((lead) => lead.id === id ? { ...lead, ...data } : lead),
+        })
+      }
+      setDraft((current) => current?.lead.id === id ? null : current)
+      showToast('success', quickStatus ? `Lead marked ${status}.` : 'Lead updated.')
+    } finally {
+      setSaving(false)
     }
-
-    if (['contacted', 'qualified', 'converted'].includes(editForm.status) && !selectedLead.last_contacted_at) {
-      payload.last_contacted_at = new Date().toISOString()
-    }
-
-    const { error } = await sb
-      .from('leads')
-      .update(payload)
-      .eq('id', s(selectedLead.id))
-
-    setSaving(false)
-
-    if (error) {
-      showToast('error', error.message)
-      return
-    }
-
-    showToast('success', 'Lead updated.')
-    fetchLeads()
   }
 
-  const quickStatus = async (lead: LeadRow, status: LeadStatus) => {
-    const payload: Record<string, unknown> = {
-      status,
-      updated_at: new Date().toISOString(),
-    }
-    if (['contacted', 'qualified', 'converted'].includes(status) && !lead.last_contacted_at) {
-      payload.last_contacted_at = new Date().toISOString()
-    }
+  const hasUnsavedEdits = JSON.stringify(editForm) !== JSON.stringify(savedForm)
 
-    const { error } = await sb.from('leads').update(payload).eq('id', lead.id)
-    if (error) {
-      showToast('error', error.message)
-      return
+  const selectLead = (id: string) => {
+    setSelectedId(id)
+    if (!window.matchMedia('(min-width: 1280px)').matches) {
+      detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
-    showToast('success', `Lead marked ${status}.`)
-    fetchLeads()
   }
 
-  const exportCsv = () => {
+  const resetFilters = () => {
+    setSearch('')
+    setListing({ filters: DEFAULT_LEAD_FILTERS, cursors: [null], asOf: new Date().toISOString() })
+  }
+
+  const changePage = (direction: 'next' | 'previous') => {
+    const last = leads.at(-1)
+    if (direction === 'next' && (!hasMore || !last)) return
+    if (direction === 'previous' && page === 1) return
+    setListing((current) => ({
+      ...current,
+      cursors: direction === 'next' && last
+        ? [...current.cursors, { id: last.id, created_at: last.created_at }]
+        : current.cursors.slice(0, -1),
+    }))
+    listRef.current?.scrollIntoView({ block: 'start' })
+  }
+
+  const exportCsv = async () => {
+    if (exporting) return
     const headers = ['created_at', 'status', 'priority', 'name', 'phone', 'email', 'city', 'area', 'service', 'vehicle_type', 'message', 'form_type', 'page_url', 'assigned_to', 'follow_up_at', 'notes']
-    const rows = filteredLeads.map((lead) => headers.map((key) => csvEscape(lead[key])).join(','))
-    const csv = [headers.join(','), ...rows].join('\n')
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `fiixup-leads-${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    const parts = [headers.join(',') + '\n']
+    const batchSize = 250
+    let after: LeadCursor | null = null
+    setExporting(true)
+    try {
+      for (;;) {
+        const { data, error } = await queryLeadPage(sb, { filters, asOf, cursor: after, limit: batchSize })
+        if (error || !data) throw new Error('Export query failed')
+        if (!data.length) break
+        parts.push(data.map((lead) => headers.map((key) => csvEscape(lead[key])).join(',')).join('\n') + '\n')
+        if (data.length < batchSize) break
+        after = data[data.length - 1]
+      }
+
+      const url = URL.createObjectURL(new Blob(parts, { type: 'text/csv;charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url
+      const dateLabel = filters.dates.from ? `${filters.dates.from}-to-${filters.dates.to}` : indiaDateTime(Date.now()).slice(0, 10)
+      link.download = `fiixup-leads-${dateLabel}.csv`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+    } catch {
+      showToast('error', 'Could not export leads. Try again.')
+    } finally {
+      setExporting(false)
+    }
   }
 
   const copyLead = async (lead: LeadRow) => {
@@ -441,103 +507,115 @@ export default function LeadsPage() {
   }
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-        <div>
-          <h1 className="admin-page-title flex items-center gap-2">
-            <Inbox className="w-6 h-6 text-blue-400" />
-            Leads
-          </h1>
-          <p className="text-sm text-[#6b7280] mt-1 max-w-2xl">
-            Store and manage all Fiixup website enquiries from contact forms, city hero forms, quick callback popups and service booking forms.
-          </p>
-        </div>
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className="admin-page-title flex items-center gap-2">
+          <Inbox className="h-6 w-6 text-blue-400" />
+          Leads
+        </h1>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={fetchLeads} className="admin-btn-secondary" disabled={loading}>
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            Refresh
+          <button type="button" onClick={() => changeFilters({})} className="admin-btn-secondary" disabled={loading || saving || hasUnsavedEdits}>
+            <RefreshCw className="h-4 w-4" /> Refresh
           </button>
-          <button type="button" onClick={exportCsv} className="admin-btn-primary" disabled={!filteredLeads.length}>
-            <Download className="w-4 h-4" />
-            Export CSV
+          <button type="button" onClick={exportCsv} className="admin-btn-secondary" disabled={loading || searchPending || !leads.length || exporting}>
+            {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
         </div>
-      </div>
+      </header>
 
-      {tableMissing && (
-        <div className="admin-card p-5 border-yellow-500/30 bg-yellow-500/5">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-yellow-300 mt-0.5" />
-            <div>
-              <p className="font-semibold text-yellow-200">Leads table is not ready yet.</p>
-              <p className="text-sm text-yellow-100/80 mt-1">
-                Run the supplied Supabase SQL file first, then refresh this page. The frontend form API also needs SUPABASE_SERVICE_ROLE_KEY to save leads from public forms.
-              </p>
-            </div>
-          </div>
+      <nav aria-label="Lead modes" className="flex flex-wrap gap-1 rounded-xl border border-[#30364a] bg-[#141722] p-1.5 sm:w-fit">
+        {([
+          { value: 'inbox', label: 'Inbox', icon: Inbox },
+          { value: 'advanced', label: 'Advanced', icon: SlidersHorizontal },
+          { value: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
+        ] as const).map(({ value, label, icon: Icon }) => (
+          <button key={value} type="button" aria-pressed={mode === value} onClick={() => chooseMode(value)}
+            className={clsx('inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold sm:px-4',
+              mode === value ? 'bg-[#292f42] text-white' : 'text-[#a2abc0] hover:bg-[#202433] hover:text-white')}>
+            <Icon className={clsx('h-4 w-4', value === 'whatsapp' && 'text-emerald-300')} /> {label}
+          </button>
+        ))}
+      </nav>
+
+      {mode === 'whatsapp' && <LeadWhatsAppPanel setup={setup} loading={setupLoading} error={setupError} onCheck={() => checkWhatsApp(true)} />}
+
+      {loadError && (
+        <div role="alert" className="admin-card flex items-center gap-3 border-amber-500/30 bg-amber-500/5 p-4 text-amber-200">
+          <AlertCircle className="h-5 w-5 shrink-0" /> {loadError}
         </div>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-        {[
-          { label: 'Total Leads', value: stats.total, icon: Inbox },
-          { label: 'New', value: stats.newLeads, icon: AlertCircle },
-          { label: 'Today', value: stats.today, icon: CalendarClock },
-          { label: 'High Priority', value: stats.urgent, icon: ShieldAlert },
-          { label: 'Duplicates', value: stats.duplicates, icon: RefreshCw },
-          { label: 'Converted', value: stats.converted, icon: CheckCircle },
-        ].map(({ label, value, icon: Icon }) => (
-          <div key={label} className="admin-card p-4 text-center">
-            <Icon className="w-5 h-5 text-blue-400 mx-auto mb-2" />
-            <p className="text-2xl font-extrabold text-white">{value}</p>
-            <p className="text-xs text-[#6b7280] mt-0.5">{label}</p>
-          </div>
-        ))}
-      </div>
+      <div className="admin-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {([
+            { id: 'all', label: 'All leads' },
+            { id: 'new', label: 'New leads' },
+            { id: 'due', label: 'Follow-ups due' },
+          ] satisfies { id: InboxView; label: string }[]).map(({ id, label }) => (
+            <button key={id} type="button" aria-pressed={filters.view === id} onClick={() => {
+              if (filters.view !== id || filters.status !== 'all') changeFilters({ view: id, status: 'all' })
+            }} className={filters.view === id ? 'admin-btn-primary' : 'admin-btn-secondary'}>
+              {label}
+            </button>
+          ))}
+          <button type="button" onClick={resetFilters} className="admin-btn-secondary sm:ml-auto"
+            disabled={listing.filters === DEFAULT_LEAD_FILTERS && !search && page === 1}>Clear filters</button>
+        </div>
 
-      <div className="admin-card p-4">
-        <div className="grid gap-3 xl:grid-cols-[1.4fr_0.8fr_0.8fr_0.8fr_0.9fr_0.8fr]">
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
           <div className="relative">
-            <Search className="w-4 h-4 text-[#6b7280] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search name, phone, city, service, message or page URL..."
-              className="admin-input pl-9"
-            />
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94a3b8]" />
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} maxLength={120}
+              aria-label="Search leads" placeholder="Search name, phone, city or service" className="admin-input !pl-9" />
           </div>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as LeadStatus | 'all')} className="admin-input">
+          <LeadDateRange value={filters.dates} onChange={(dates) => changeFilters({ dates })} />
+          <select aria-label="Lead status" value={filters.view === 'new' ? 'new' : filters.status}
+            onChange={(event) => changeFilters({ view: 'all', status: event.target.value as LeadFilters['status'] })} className="admin-input">
             <option value="all">All statuses</option>
             {STATUS_OPTIONS.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}
           </select>
-          <select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value as LeadPriority | 'all')} className="admin-input">
-            <option value="all">All priorities</option>
-            {PRIORITY_OPTIONS.map((priority) => <option key={priority.value} value={priority.value}>{priority.label}</option>)}
-          </select>
-          <select value={dateFilter} onChange={(event) => setDateFilter(event.target.value as typeof dateFilter)} className="admin-input">
-            <option value="all">All dates</option>
-            <option value="today">Today</option>
-            <option value="7days">Last 7 days</option>
-            <option value="30days">Last 30 days</option>
-          </select>
-          <select value={pageFilter} onChange={(event) => setPageFilter(event.target.value)} className="admin-input">
-            <option value="all">All source pages</option>
-            {pageOptions.map((path) => <option key={path} value={path}>{path}</option>)}
-          </select>
-          <select value={duplicateFilter} onChange={(event) => setDuplicateFilter(event.target.value as typeof duplicateFilter)} className="admin-input">
-            <option value="all">All mobiles</option>
-            <option value="duplicates">Duplicate only</option>
-            <option value="first_time">First-time only</option>
-          </select>
         </div>
+
+        {advanced && (
+          <div className="grid gap-2 border-t border-[#2a2d3e] pt-3 sm:grid-cols-2 xl:grid-cols-4">
+            <select aria-label="Lead priority" value={filters.priority} onChange={(event) => changeFilters({ priority: event.target.value as LeadFilters['priority'] })} className="admin-input">
+              <option value="all">All priorities</option>
+              {PRIORITY_OPTIONS.map((priority) => <option key={priority.value} value={priority.value}>{priority.label}</option>)}
+            </select>
+            <select aria-label="Source page" value={filters.source} onChange={(event) => changeFilters({ source: event.target.value })} className="admin-input">
+              <option value="">All source pages</option>
+              {pageOptions.map((path) => <option key={path} value={path}>{path}</option>)}
+            </select>
+            <select aria-label="Duplicate leads" value={filters.duplicate} onChange={(event) => changeFilters({ duplicate: event.target.value as LeadFilters['duplicate'] })} className="admin-input">
+              <option value="all">All mobiles</option>
+              <option value="duplicates">Duplicates only</option>
+              <option value="first_time">First-time only</option>
+            </select>
+            <select aria-label="Lead sort order" value={filters.order} onChange={(event) => changeFilters({ order: event.target.value as LeadFilters['order'] })} className="admin-input">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+            </select>
+          </div>
+        )}
+
+        {mode === 'whatsapp' && includeWhatsApp && (
+          <select aria-label="WhatsApp auto-reply status" value={filters.whatsapp}
+            onChange={(event) => changeFilters({ whatsapp: event.target.value as WhatsAppFilter })} className="admin-input sm:w-auto">
+            <option value="all">All WhatsApp auto-replies</option>
+            <option value="pending">Pending</option>
+            <option value="accepted">Accepted by WhatsApp</option>
+            <option value="attention">Failed or needs review</option>
+          </select>
+        )}
       </div>
 
-      <div className="grid gap-5 xl:grid-cols-2">
+      {advanced && <div className="grid gap-5 xl:grid-cols-2">
         <div className="admin-card p-5">
-          <p className="font-semibold text-white mb-3">Top source pages</p>
+          <p className="font-semibold text-white mb-3">Source pages on this page</p>
           <div className="space-y-3">
             {topSourcePages.length ? topSourcePages.map((page) => (
-              <button key={page.path} type="button" onClick={() => setPageFilter(page.path)} className="w-full rounded-xl border border-[#2a2d3e] bg-[#0f1117] p-3 text-left hover:border-blue-500/40">
+              <button key={page.path} type="button" onClick={() => changeFilters({ source: page.path })} className="w-full rounded-xl border border-[#2a2d3e] bg-[#0f1117] p-3 text-left hover:border-blue-500/40">
                 <div className="flex items-start justify-between gap-3">
                   <p className="text-sm font-semibold text-blue-200 break-all">{page.path}</p>
                   <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-xs font-semibold text-blue-200">{page.total}</span>
@@ -548,10 +626,13 @@ export default function LeadsPage() {
           </div>
         </div>
         <div className="admin-card p-5">
-          <p className="font-semibold text-white mb-3">Duplicate mobile groups</p>
+          <p className="font-semibold text-white mb-3">Repeat mobile numbers on this page</p>
           <div className="space-y-3">
             {duplicateGroups.length ? duplicateGroups.map((group) => (
-              <button key={group.phone} type="button" onClick={() => { setDuplicateFilter('duplicates'); setQuery(group.phone) }} className="w-full rounded-xl border border-[#2a2d3e] bg-[#0f1117] p-3 text-left hover:border-yellow-500/40">
+              <button key={group.phone} type="button" onClick={() => {
+                setSearch(group.phone)
+                changeFilters({ query: group.phone, duplicate: 'all' })
+              }} className="w-full rounded-xl border border-[#2a2d3e] bg-[#0f1117] p-3 text-left hover:border-yellow-500/40">
                 <div className="flex items-start justify-between gap-3">
                   <p className="text-sm font-semibold text-yellow-200">{group.phone}</p>
                   <span className="rounded-full bg-yellow-500/10 px-2 py-0.5 text-xs font-semibold text-yellow-200">{group.total} leads</span>
@@ -561,13 +642,15 @@ export default function LeadsPage() {
             )) : <p className="text-sm text-[#6b7280]">No duplicate mobile numbers found.</p>}
           </div>
         </div>
-      </div>
+      </div>}
 
       <div className="grid xl:grid-cols-[minmax(0,1.15fr)_minmax(380px,0.85fr)] gap-5 items-start">
-        <div className="admin-card overflow-hidden">
+        <div ref={listRef} id="lead-results" className="admin-card scroll-mt-5 overflow-hidden" aria-busy={loading || searchPending}>
           <div className="px-4 py-3 border-b border-[#2a2d3e] flex items-center justify-between">
-            <p className="font-semibold text-white">Latest enquiries</p>
-            <p className="text-xs text-[#6b7280]">Showing {filteredLeads.length} of {leads.length}</p>
+            <p className="font-semibold text-white">Enquiries</p>
+            <p className="text-xs text-[#94a3b8]" aria-live="polite">
+              {loading ? 'Loading…' : loadError ? 'Unavailable' : total !== null ? `${total.toLocaleString('en-IN')} matching` : `${leads.length} on this page`}
+            </p>
           </div>
 
           {loading ? (
@@ -575,30 +658,27 @@ export default function LeadsPage() {
               <Loader2 className="w-6 h-6 animate-spin mx-auto mb-3 text-blue-400" />
               Loading leads...
             </div>
-          ) : filteredLeads.length === 0 ? (
+          ) : leads.length === 0 ? (
             <div className="p-10 text-center text-[#94a3b8]">
               <Inbox className="w-8 h-8 mx-auto mb-3 text-[#4b5563]" />
-              No leads found for the selected filters.
+              {loadError ? 'Leads could not be loaded.' : 'No leads match these filters.'}
             </div>
           ) : (
             <div className="divide-y divide-[#2a2d3e]">
-              {filteredLeads.map((lead) => {
+              {leads.map((lead) => {
                 const id = s(lead.id)
                 const phone = getLeadPhone(lead)
-                const whatsapp = phoneToWhatsapp(phone)
-                const selected = selectedLead && s(selectedLead.id) === id
+                const whatsapp = whatsappNumber(phone)
+                const selected = selectedLead?.id === id
                 return (
-                  <button
-                    type="button"
+                  <div
                     key={id}
-                    onClick={() => setSelectedId(id)}
                     className={clsx(
-                      'w-full text-left p-4 transition-colors hover:bg-[#202433]',
+                      'flex flex-col gap-3 p-4 transition-colors hover:bg-[#202433] md:flex-row md:items-start md:justify-between',
                       selected && 'bg-blue-600/10'
                     )}
                   >
-                    <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                      <div className="min-w-0 flex-1">
+                      <button type="button" onClick={() => selectLead(id)} aria-pressed={selected} aria-controls="lead-details" className="min-w-0 flex-1 text-left">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="font-semibold text-white truncate">{getLeadName(lead)}</p>
                           <span className={clsx('text-[11px] px-2 py-0.5 rounded-full border capitalize', statusClass(getLeadStatus(lead)))}>{getLeadStatus(lead)}</span>
@@ -607,6 +687,10 @@ export default function LeadsPage() {
                             <span className="text-[11px] px-2 py-0.5 rounded-full border border-yellow-500/20 bg-yellow-500/10 text-yellow-200">
                               Duplicate mobile
                             </span>
+                          )}
+                          {needsFollowUp(lead, Date.parse(asOf)) && <span className="text-[11px] font-medium text-amber-300">Follow-up due</span>}
+                          {mode === 'whatsapp' && lead.lead_whatsapp_jobs && (
+                            <span className="text-[11px] font-medium text-emerald-300">{WHATSAPP_STATUS_LABELS[lead.lead_whatsapp_jobs.status]}</span>
                           )}
                         </div>
                         <p className="text-sm text-[#94a3b8] mt-1">
@@ -617,12 +701,11 @@ export default function LeadsPage() {
                           <p className="text-xs text-[#6b7280] mt-1 line-clamp-2">{s(lead.message)}</p>
                         )}
                         <p className="text-[11px] text-[#4b5563] mt-2">{toDisplayDate(lead.created_at)} · {s(lead.form_type, 'Website form')}</p>
-                      </div>
+                      </button>
                       <div className="flex flex-wrap gap-2 md:justify-end">
-                        {phone && (
+                        {phoneToTel(phone) && (
                           <a
                             href={`tel:${phoneToTel(phone)}`}
-                            onClick={(event) => event.stopPropagation()}
                             className="inline-flex items-center gap-1 rounded-lg bg-[#2a2d3e] px-2.5 py-1.5 text-xs text-[#e2e8f0] hover:bg-[#323548]"
                           >
                             <Phone className="w-3.5 h-3.5" /> Call
@@ -633,24 +716,30 @@ export default function LeadsPage() {
                             href={`https://wa.me/${whatsapp}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            onClick={(event) => event.stopPropagation()}
                             className="inline-flex items-center gap-1 rounded-lg bg-green-600/10 px-2.5 py-1.5 text-xs text-green-300 hover:bg-green-600/20"
                           >
                             <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
                           </a>
                         )}
                       </div>
-                    </div>
-                  </button>
+                  </div>
                 )
               })}
             </div>
           )}
+          {(page > 1 || hasMore) && (
+            <nav aria-label="Lead pages" className="flex items-center justify-between gap-3 border-t border-[#2a2d3e] p-3">
+              <button type="button" className="admin-btn-secondary" onClick={() => changePage('previous')} disabled={page === 1 || loading || searchPending || saving || hasUnsavedEdits}>Previous</button>
+              <span className="text-xs text-[#94a3b8]">Page {page}{total !== null && total > 0 ? ` of ${Math.ceil(total / PAGE_SIZE)}` : ''}</span>
+              <button type="button" className="admin-btn-secondary" onClick={() => changePage('next')} disabled={!hasMore || loading || searchPending || saving || hasUnsavedEdits}>Next</button>
+            </nav>
+          )}
         </div>
 
-        <div className="admin-card p-5 sticky top-6">
+        <div id="lead-details" ref={detailsRef} className="admin-card scroll-mt-6 p-5 xl:sticky xl:top-6">
           {selectedLead ? (
             <div className="space-y-5">
+              <a href="#lead-results" className="inline-block text-sm text-blue-300 xl:hidden">Back to enquiries</a>
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs text-[#6b7280] uppercase tracking-wider font-semibold">Lead details</p>
@@ -669,9 +758,13 @@ export default function LeadsPage() {
                 <Info label="Vehicle" value={[getLeadVehicle(selectedLead), s(selectedLead.vehicle_model)].filter(Boolean).join(' · ')} />
                 <Info label="Created" value={toDisplayDate(selectedLead.created_at)} />
                 <Info label="Last contacted" value={toDisplayDate(selectedLead.last_contacted_at)} />
-                <Info label="Source page" value={getLeadPagePath(selectedLead)} href={s(selectedLead.page_url) || undefined} icon={ExternalLink} />
+                <Info label="Source page" value={getLeadPagePath(selectedLead)} href={safeWebUrl(selectedLead.page_url)} icon={ExternalLink} />
                 <Info label="Duplicate status" value={getLeadDuplicateLabel(selectedLead)} />
+                {includeWhatsApp && <Info label="WhatsApp auto-reply" value={selectedJob ? WHATSAPP_STATUS_LABELS[selectedJob.status] : 'No auto-reply logged'} icon={MessageCircle} />}
+                {advanced && <Info label="Email notification" value={s(selectedLead.notification_status)} icon={Mail} />}
               </div>
+              {selectedJob?.last_error && <p role="status" className="text-sm text-amber-200">{selectedJob.last_error}</p>}
+              {mode === 'whatsapp' && <LeadWhatsAppChat key={selectedLead.id} phone={getLeadPhone(selectedLead)} />}
 
               {isDuplicateLead(selectedLead) && (
                 <div className="rounded-xl border border-yellow-500/20 bg-yellow-500/10 p-3 text-sm text-yellow-100">
@@ -689,46 +782,36 @@ export default function LeadsPage() {
                 </div>
               )}
 
-              {s(selectedLead.page_url) && (
-                <a
-                  href={s(selectedLead.page_url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 text-sm text-blue-300 hover:text-blue-200 break-all"
-                >
-                  <ExternalLink className="w-4 h-4 flex-shrink-0" />
-                  {s(selectedLead.page_url)}
-                </a>
-              )}
-
-              <div className="grid sm:grid-cols-2 gap-3">
+              <fieldset disabled={saving} className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="admin-label">Status</label>
-                  <select value={editForm.status} onChange={(event) => setEditForm((prev) => ({ ...prev, status: event.target.value as LeadStatus }))} className="admin-input">
+                  <label className="admin-label" htmlFor="edit-lead-status">Status</label>
+                  <select id="edit-lead-status" value={editForm.status} onChange={(event) => editLead({ status: event.target.value as LeadStatus })} className="admin-input">
                     {STATUS_OPTIONS.map((status) => <option key={status.value} value={status.value}>{status.label} — {status.helper}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="admin-label">Priority</label>
-                  <select value={editForm.priority} onChange={(event) => setEditForm((prev) => ({ ...prev, priority: event.target.value as LeadPriority }))} className="admin-input">
+                  <label className="admin-label" htmlFor="edit-lead-priority">Priority</label>
+                  <select id="edit-lead-priority" value={editForm.priority} onChange={(event) => editLead({ priority: event.target.value as LeadPriority })} className="admin-input">
                     {PRIORITY_OPTIONS.map((priority) => <option key={priority.value} value={priority.value}>{priority.label}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="admin-label">Assigned to</label>
-                  <input value={editForm.assigned_to} onChange={(event) => setEditForm((prev) => ({ ...prev, assigned_to: event.target.value }))} placeholder="Team member name" className="admin-input" />
+                  <label className="admin-label" htmlFor="edit-lead-assignee">Assigned to</label>
+                  <input id="edit-lead-assignee" value={editForm.assigned_to} onChange={(event) => editLead({ assigned_to: event.target.value })} placeholder="Team member name" className="admin-input" />
                 </div>
                 <div>
-                  <label className="admin-label">Follow-up date</label>
-                  <input type="datetime-local" value={editForm.follow_up_at} onChange={(event) => setEditForm((prev) => ({ ...prev, follow_up_at: event.target.value }))} className="admin-input" />
+                  <label htmlFor="follow-up-date" className="admin-label">Follow-up date (IST)</label>
+                  <input id="follow-up-date" type="datetime-local" value={editForm.follow_up_at} onChange={(event) => editLead({ follow_up_at: event.target.value })} className="admin-input" />
                 </div>
-              </div>
+              </fieldset>
 
               <div>
-                <label className="admin-label">Internal notes</label>
+                <label className="admin-label" htmlFor="edit-lead-notes">Internal notes</label>
                 <textarea
+                  id="edit-lead-notes"
                   value={editForm.notes}
-                  onChange={(event) => setEditForm((prev) => ({ ...prev, notes: event.target.value }))}
+                  disabled={saving}
+                  onChange={(event) => editLead({ notes: event.target.value })}
                   rows={5}
                   placeholder="Call summary, price discussed, customer requirement, follow-up status..."
                   className="admin-textarea"
@@ -736,26 +819,20 @@ export default function LeadsPage() {
               </div>
 
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={updateLead} disabled={saving} className="admin-btn-primary">
+                <button type="button" onClick={() => updateLead()} disabled={saving || !hasUnsavedEdits || loading} className="admin-btn-primary">
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                   Save Lead
                 </button>
-                <button type="button" onClick={() => quickStatus(selectedLead, 'contacted')} className="admin-btn-secondary">
+                {hasUnsavedEdits && <button type="button" onClick={() => setDraft(null)} disabled={saving} className="admin-btn-secondary">Discard edits</button>}
+                <button type="button" onClick={() => updateLead('contacted')} disabled={saving || hasUnsavedEdits || loading} className="admin-btn-secondary">
                   Mark contacted
                 </button>
-                <button type="button" onClick={() => quickStatus(selectedLead, 'converted')} className="admin-btn-secondary">
+                <button type="button" onClick={() => updateLead('converted')} disabled={saving || hasUnsavedEdits || loading} className="admin-btn-secondary">
                   Mark converted
                 </button>
               </div>
 
-              {selectedLead.raw_payload !== undefined && selectedLead.raw_payload !== null && (
-                <details className="rounded-xl border border-[#2a2d3e] bg-[#0f1117]">
-                  <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#94a3b8]">Raw form payload</summary>
-                  <pre className="p-3 pt-0 text-[11px] text-[#6b7280] overflow-auto max-h-56">
-                    {JSON.stringify(selectedLead.raw_payload, null, 2)}
-                  </pre>
-                </details>
-              )}
+              {advanced && <RawLeadDetails key={s(selectedLead.id)} id={s(selectedLead.id)} />}
             </div>
           ) : (
             <div className="p-8 text-center text-[#94a3b8]">
@@ -766,6 +843,33 @@ export default function LeadsPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+function RawLeadDetails({ id }: { id: string }) {
+  const [payload, setPayload] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  const load = async () => {
+    if (busy || payload !== undefined) return
+    setBusy(true)
+    setFailed(false)
+    const { data, error } = await getBrowserClient().from('leads').select('raw_payload').eq('id', id).maybeSingle()
+    if (error || !data) setFailed(true)
+    else setPayload(JSON.stringify(data.raw_payload, null, 2))
+    setBusy(false)
+  }
+
+  return (
+    <details className="rounded-xl border border-[#2a2d3e] bg-[#0f1117]" onToggle={(event) => {
+      if (event.currentTarget.open) void load()
+    }}>
+      <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#94a3b8]">Raw form payload</summary>
+      <pre className="p-3 pt-0 text-[11px] text-[#94a3b8] overflow-auto max-h-56">
+        {failed ? 'Could not load the form payload. Close and reopen to retry.' : payload ?? 'Loading…'}
+      </pre>
+    </details>
   )
 }
 

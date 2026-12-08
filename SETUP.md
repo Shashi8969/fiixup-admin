@@ -153,3 +153,49 @@ fiixup-admin/
     actions.ts                        ← All Server Actions (save + revalidate)
   middleware.ts                       ← Auth guard
 ```
+
+## Lead WhatsApp acknowledgements
+
+The worker sends one acknowledgement for each new lead saved by the website API with an explicit WhatsApp opt-in. Existing leads are never queued by the migration. The existing email notification continues to use its own status.
+
+1. On the public site (`fiixup_nextjs`), add an optional, unchecked checkbox to each lead form that should send an acknowledgement. Label it “Send me a WhatsApp confirmation from Fiixup for this service request.” Submit `whatsapp_opt_in` with value `true` only when checked. Add the field to the allowlist in `lib/lead-validation.ts` so `app/api/leads/route.ts` saves it in `leads.raw_payload`. The site already saves that payload using the service role. Keep lead submission available when a visitor leaves the checkbox unchecked.
+2. In WhatsApp Manager, approve a text-only template with no variables. One possible message is “Hi, this is Fiixup. We've received your service enquiry. Our team will contact you shortly.” Use the exact approved template name and language.
+3. Apply the [lead WhatsApp jobs migration](supabase/migrations/20261207182033_lead_whatsapp_jobs.sql). Configure these server-side environment variables on the admin deployment and deploy this revision before scheduling the worker.
+
+| Variable | Value |
+| --- | --- |
+| `WHATSAPP_ACCESS_TOKEN` | Meta WhatsApp Cloud API access token with messaging permission |
+| `WHATSAPP_PHONE_NUMBER_ID` | Meta's sender phone number ID |
+| `WHATSAPP_GRAPH_VERSION` | A Graph API version supported by the Meta app, such as `v27.0` |
+| `WHATSAPP_TEMPLATE` | Exact approved template name |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | Approved language code, such as `en_US` |
+| `LEAD_WHATSAPP_WORKER_SECRET` | A dedicated random bearer secret, at least 32 random bytes |
+
+The worker also uses the admin's existing `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+
+4. In Supabase Vault, create a secret named `fiixup_lead_whatsapp_worker_secret` with the same worker secret. Schedule the worker once per minute in the Supabase SQL Editor with `pg_cron` and `pg_net` enabled.
+
+```sql
+select cron.schedule(
+  'fiixup-lead-whatsapp',
+  '* * * * *',
+  $$
+  select net.http_post(
+    url := 'https://fiixup-admin.vercel.app/api/automation/lead-whatsapp',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (
+        select decrypted_secret from vault.decrypted_secrets
+        where name = 'fiixup_lead_whatsapp_worker_secret'
+      )
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 25000
+  );
+  $$
+);
+```
+
+5. Open **Leads → WhatsApp** and use **Check connection** to check the sender and Supabase queue. Submit a new opted-in lead using a test number you control. Use **Refresh** and check **WhatsApp auto-reply**. **Accepted by WhatsApp** reports API acceptance. Check the recipient's WhatsApp to verify actual delivery. HTTP 429 responses are retried up to three attempts total. Ambiguous outcomes are marked **Needs review** to avoid sending the same update twice. Jobs older than one day expire. To pause sending, run `select cron.unschedule('fiixup-lead-whatsapp');`.
+
+See [WhatsApp Business Messaging Policy](https://business.whatsapp.com/policy), [Meta WhatsApp Cloud API](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview) and [Supabase scheduled HTTP calls](https://supabase.com/docs/guides/functions/schedule-functions).

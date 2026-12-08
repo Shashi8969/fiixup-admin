@@ -9,6 +9,7 @@ export async function middleware(request: NextRequest) {
   if (
     pathname.startsWith('/login') ||
     pathname.startsWith('/reset-password') ||
+    pathname === '/api/automation/lead-whatsapp' ||
     pathname.startsWith('/_next') ||
     pathname.startsWith('/favicon')
   ) {
