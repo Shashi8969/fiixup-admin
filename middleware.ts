@@ -1,6 +1,8 @@
 // middleware.ts
 import { NextResponse, type NextRequest } from 'next/server'
-import { createServerClient }             from '@supabase/ssr'
+import { createServerClient, type CookieOptions } from '@supabase/ssr'
+
+type AuthCookie = { name: string; value: string; options: CookieOptions }
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
@@ -16,8 +18,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next()
   }
 
-  // ── Build response so we can mutate cookies ────────────────────────────────
-  let response = NextResponse.next({ request })
+  const pendingCookies: AuthCookie[] = []
 
   // ── Create Supabase server client with cookie handling ─────────────────────
   const supabase = createServerClient(
@@ -26,11 +27,10 @@ export async function middleware(request: NextRequest) {
     {
       cookies: {
         getAll: () => request.cookies.getAll(),
-        setAll: (cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) => {
+        setAll: (cookiesToSet: AuthCookie[]) => {
           cookiesToSet.forEach(({ name, value, options }) => {
             request.cookies.set(name, value)
-            response = NextResponse.next({ request })
-            response.cookies.set(name, value, options as Parameters<typeof response.cookies.set>[2])
+            pendingCookies.push({ name, value, options })
           })
         },
       },
@@ -43,13 +43,23 @@ export async function middleware(request: NextRequest) {
   // tampered/forged cookie could otherwise pass this check.
   const { data: { user } } = await supabase.auth.getUser()
 
-  if (!user) {
+  let response: NextResponse
+  if (user) {
+    response = NextResponse.next({ request })
+  } else {
     const loginUrl = new URL('/login', request.url)
     // Only set ?next= for non-root paths to avoid loops
     if (pathname !== '/' && pathname !== '/dashboard') {
       loginUrl.searchParams.set('next', pathname)
     }
-    return NextResponse.redirect(loginUrl)
+    response = NextResponse.redirect(loginUrl)
+  }
+
+  for (const { name, value, options } of pendingCookies) {
+    response.cookies.set(name, value, options)
+  }
+  if (pendingCookies.length) {
+    response.headers.set('Cache-Control', 'private, no-store')
   }
 
   return response
