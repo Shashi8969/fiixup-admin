@@ -2,8 +2,9 @@
 
 import { getServerClient } from './supabase-server'
 import {
-  LOCATION_DRAFT_TEXT_FIELDS, LOCATION_DRAFT_LIST_FIELDS, LOCATION_SHARED_DESIGN, LOCATION_SLUG, locationHref, locationImage, normalizeLocationPatch,
-  objectValue, readLocationLayout, writeLocationLayout,
+  LOCATION_DRAFT_TEXT_FIELDS, LOCATION_DRAFT_LIST_FIELDS, LOCATION_SHARED_DESIGN, LOCATION_SLUG, LOCATION_TEMPLATE_GROUP,
+  applyLocationSharedDesign, locationHref, locationImage, locationVideoId, normalizeLocationPatch, objectValue, readLocationLayout, readSharedLocationLayout,
+  textValue, writeLocationLayout, type LocationTemplate,
 } from './locationServiceBuilder'
 
 type Saved = { success: true; updatedAt: string | null; refreshed: boolean }
@@ -47,10 +48,48 @@ function validateLayout(value: unknown) {
     })) return { error: 'Breadcrumb destinations must be site paths.' }
     if (Array.isArray(row.items) && row.items.some((entry) => {
       const href = objectValue(entry).href
-      return Boolean(href && (row.widget === 'image' ? !locationImage(href, process.env.NEXT_PUBLIC_SUPABASE_URL) : !locationHref(href)))
+      if (!href) return false
+      if (row.widget === 'image') return !locationImage(href, process.env.NEXT_PUBLIC_SUPABASE_URL)
+      if (row.widget === 'video') return !locationVideoId(href)
+      return !locationHref(href)
     })) return { error: 'Use a valid link or select images from the Fiixup media library.' }
   }
   return { layout: readLocationLayout(value) }
+}
+
+export async function listLocationTemplates(): Promise<{ templates: LocationTemplate[] } | Failed> {
+  const db = await editor()
+  if (!db) return { success: false, error: 'Sign in again to open your templates.' }
+  const { data, error } = await db.from('site_settings').select('key, label, value')
+    .eq('group_name', LOCATION_TEMPLATE_GROUP).eq('is_public', false).order('updated_at', { ascending: false }).limit(100)
+  if (error) return { success: false, error: 'The template library could not be loaded.' }
+  return { templates: data.map(({ key, label, value }) => ({ key, name: label, layout: readSharedLocationLayout(value) })) }
+}
+
+export async function saveLocationTemplate(name: string, value: unknown): Promise<{ template: LocationTemplate } | Failed> {
+  const label = textValue(name, 90)
+  if (!label) return { success: false, error: 'Enter a template name.' }
+  const db = await editor()
+  if (!db) return { success: false, error: 'Sign in again before saving a template.' }
+  const checked = validateLayout(value)
+  if (!checked.layout) return { success: false, error: checked.error ?? 'The template layout is invalid.' }
+  let source = checked.layout
+  if (source.design.inherit) {
+    const { data, error } = await db.from('site_settings').select('value').eq('key', LOCATION_SHARED_DESIGN).maybeSingle()
+    if (error) return { success: false, error: 'The shared design could not be loaded for this template.' }
+    source = applyLocationSharedDesign(source, readSharedLocationLayout(data?.value))
+  }
+  const { design, rows } = source
+  const layout = {
+    design: { ...design, inherit: false, copy: {}, crumbs: null, trust: null, guide: null, guideDetails: null },
+    rows: rows.map((row) => row.widget ? row : { ...row, heading: '', style: { ...row.style, anchor: undefined } }),
+  }
+  const key = `location_template_${crypto.randomUUID()}`
+  const { error } = await db.from('site_settings').insert({
+    key, value: JSON.stringify(writeLocationLayout(layout)), label, group_name: LOCATION_TEMPLATE_GROUP, input_type: 'textarea', is_public: false,
+  })
+  if (error) return { success: false, error: 'The template could not be saved. Check your template editing access.' }
+  return { template: { key, name: label, layout } }
 }
 
 export async function publishLocationDesign(id: string, previous: string | null, value: unknown, fields: unknown): Promise<Saved | Failed> {

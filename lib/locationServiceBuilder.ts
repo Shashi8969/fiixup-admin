@@ -1,4 +1,5 @@
 export const LOCATION_SHARED_DESIGN = "location_services_shared_design";
+export const LOCATION_TEMPLATE_GROUP = "location_service_templates";
 
 export const LOCATION_SECTIONS = {
   hero: "Hero",
@@ -23,13 +24,25 @@ export const LOCATION_STYLES = {
   align: { left: "Left", center: "Center" },
   phoneColumns: { one: "1 column", two: "2 columns" },
   desktopColumns: { one: "1 column", two: "2 columns", three: "3 columns", four: "4 columns" },
-  device: { all: "All devices", phone: "Phone only", desktop: "Tablet and desktop" },
+  device: {
+    all: "All devices", phone: "Phone only", tablet: "Tablet only", desktopOnly: "Desktop only",
+    desktop: "Tablet and desktop", phoneTablet: "Phone and tablet", phoneDesktop: "Phone and desktop", none: "Hidden on all devices",
+  },
+} as const;
+
+export const LOCATION_BREAKPOINTS = ["phone", "tablet", "desktop"] as const;
+export const LOCATION_DEVICE_GROUPS = {
+  all: LOCATION_BREAKPOINTS, phone: ["phone"], tablet: ["tablet"], desktopOnly: ["desktop"],
+  desktop: ["tablet", "desktop"], phoneTablet: ["phone", "tablet"], phoneDesktop: ["phone", "desktop"], none: [],
+} as const satisfies Record<keyof typeof LOCATION_STYLES.device, readonly (typeof LOCATION_BREAKPOINTS)[number][]>;
+export const LOCATION_RESPONSIVE_STYLES = {
+  background: LOCATION_STYLES.background, spacing: LOCATION_STYLES.spacing, width: LOCATION_STYLES.width, align: LOCATION_STYLES.align,
 } as const;
 
 export const LOCATION_THEMES = ["category", "blue", "red", "green", "amber", "purple", "teal", "slate"] as const;
 export const LOCATION_HERO_LAYOUTS = ["split", "reverse", "centered", "text"] as const;
 export const LOCATION_HERO_IMAGES = ["desktop", "all", "hidden"] as const;
-export const LOCATION_WIDGETS = ["text", "cards", "image", "buttons"] as const;
+export const LOCATION_WIDGETS = ["text", "cards", "image", "buttons", "accordion", "checklist", "divider", "video", "html"] as const;
 export const LOCATION_ICONS = ["Clock", "Shield", "IndianRupee", "Star", "Phone", "MapPin", "CheckCircle"] as const;
 
 export const LOCATION_COPY_FIELDS = [
@@ -41,12 +54,18 @@ export const LOCATION_COPY_FIELDS = [
 ] as const;
 export const LOCATION_FEATURES = [
   "breadcrumbs", "eyebrow", "coverageBadge", "stats", "arrivalNote", "rating", "heroPrimary", "heroSecondary",
-  "pricingButton", "bookingPrimary", "bookingSecondary",
+  "pricingButton", "bookingPrimary", "bookingSecondary", "heroImage",
 ] as const;
 
 type StyleKey = keyof typeof LOCATION_STYLES;
 type Choice<T extends readonly string[]> = T[number];
-export type LocationStyle = { [K in StyleKey]?: keyof (typeof LOCATION_STYLES)[K] } & { anchor?: string };
+export type LocationBreakpoint = Choice<typeof LOCATION_BREAKPOINTS>;
+export type LocationDevice = keyof typeof LOCATION_DEVICE_GROUPS;
+export type LocationResponsiveStyle = { [K in keyof typeof LOCATION_RESPONSIVE_STYLES]?: keyof (typeof LOCATION_RESPONSIVE_STYLES)[K] };
+export type LocationStyle = { [K in StyleKey]?: keyof (typeof LOCATION_STYLES)[K] } & {
+  anchor?: string;
+  responsive?: Partial<Record<LocationBreakpoint, LocationResponsiveStyle>>;
+};
 export type LocationSectionId = keyof typeof LOCATION_SECTIONS;
 export type LocationItem = { title: string; body: string; href: string };
 export type LocationSection = {
@@ -59,6 +78,7 @@ export type LocationDesign = {
   heroLayout?: Choice<typeof LOCATION_HERO_LAYOUTS>;
   heroImage?: Choice<typeof LOCATION_HERO_IMAGES>;
   style: Partial<Record<Choice<typeof LOCATION_FEATURES>, boolean>>;
+  featureDevices?: Partial<Record<Choice<typeof LOCATION_FEATURES>, LocationDevice>>;
   copy: Partial<Record<Choice<typeof LOCATION_COPY_FIELDS>, string>>;
   trust: { icon: string; label: string }[] | null;
   crumbs: { name: string; url: string }[] | null;
@@ -66,6 +86,17 @@ export type LocationDesign = {
   guideDetails: string[] | null;
 };
 export type LocationLayout = { rows: LocationSection[]; design: LocationDesign };
+export type LocationTemplate = { key: string; name: string; layout: LocationLayout };
+
+export function locationDeviceSelection(device: LocationDevice | undefined, breakpoint: LocationBreakpoint, visible: boolean): LocationDevice {
+  const selected = new Set<LocationBreakpoint>(LOCATION_DEVICE_GROUPS[device ?? "all"]);
+  if (visible) selected.add(breakpoint);
+  else selected.delete(breakpoint);
+  return (Object.keys(LOCATION_DEVICE_GROUPS) as LocationDevice[]).find((option) => {
+    const group: readonly LocationBreakpoint[] = LOCATION_DEVICE_GROUPS[option];
+    return group.length === selected.size && group.every((entry) => selected.has(entry));
+  }) ?? "all";
+}
 
 const SETTINGS_ROW = "layout_settings";
 export const LOCATION_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -114,13 +145,22 @@ function oneOf<T extends string>(value: unknown, options: readonly T[]) {
 
 function normalizeStyle(value: unknown): LocationStyle {
   const style = objectValue(value);
-  const parsed: Record<string, string> = {};
+  const parsed: LocationStyle = {};
   for (const [key, options] of Object.entries(LOCATION_STYLES)) {
     const match = oneOf(style[key], Object.keys(options));
-    if (match) parsed[key] = match;
+    if (match) Object.assign(parsed, { [key]: match });
   }
   const anchor = textValue(style.anchor, 64);
   if (LOCATION_SLUG.test(anchor) && !anchor.startsWith("ls-section-") && anchor !== "main-content") parsed.anchor = anchor;
+  const responsive = Object.fromEntries(LOCATION_BREAKPOINTS.flatMap((breakpoint) => {
+    const raw = objectValue(objectValue(style.responsive)[breakpoint]);
+    const overrides = Object.entries(LOCATION_RESPONSIVE_STYLES).flatMap(([key, options]) => {
+      const match = oneOf(raw[key], Object.keys(options));
+      return match ? [[key, match]] : [];
+    });
+    return overrides.length ? [[breakpoint, Object.fromEntries(overrides)]] : [];
+  }));
+  if (Object.keys(responsive).length) parsed.responsive = responsive;
   return parsed;
 }
 
@@ -130,6 +170,8 @@ function normalizeDesign(raw: unknown): LocationDesign {
   const rawStyle = objectValue(value.style);
   const copy: LocationDesign["copy"] = {};
   const style: LocationDesign["style"] = {};
+  const featureDevices: NonNullable<LocationDesign["featureDevices"]> = {};
+  const rawDevices = objectValue(value.featureDevices);
   for (const key of LOCATION_COPY_FIELDS) {
     const entry = key.endsWith("Href") ? locationHref(rawCopy[key]) : textValue(rawCopy[key], 2400);
     if (entry) copy[key] = entry;
@@ -137,6 +179,8 @@ function normalizeDesign(raw: unknown): LocationDesign {
   for (const key of LOCATION_FEATURES) {
     const entry = rawStyle[key];
     if (typeof entry === "boolean") style[key] = entry;
+    const devices = oneOf(rawDevices[key], Object.keys(LOCATION_DEVICE_GROUPS) as LocationDevice[]);
+    if (devices) featureDevices[key] = devices;
   }
   return {
     inherit: value.inherit === true,
@@ -144,6 +188,7 @@ function normalizeDesign(raw: unknown): LocationDesign {
     heroLayout: oneOf(value.heroLayout, LOCATION_HERO_LAYOUTS),
     heroImage: oneOf(value.heroImage, LOCATION_HERO_IMAGES),
     copy, style,
+    ...(Object.keys(featureDevices).length && { featureDevices }),
     trust: Array.isArray(value.trust) ? arrayValue(value.trust).map(objectValue).map((item) => ({
       label: textValue(item.label, 180), icon: oneOf(item.icon, LOCATION_ICONS) ?? "CheckCircle",
     })).filter((item) => item.label) : null,
@@ -179,10 +224,11 @@ export function readLocationLayout(value: unknown): LocationLayout {
     saved.set(id, {
       id, heading: textValue(row.heading, 220), visible: id === "hero" || row.visible !== false, style,
       ...(widget && {
-        widget, body: textValue(row.body),
+        widget, body: textValue(row.body, widget === "html" ? 12000 : 4000),
         items: arrayValue(row.items).map(objectValue).map((item) => ({
-          title: textValue(item.title, 220), body: textValue(item.body), href: locationHref(item.href),
-        })).filter((item) => item.title || item.body || item.href).slice(0, widget === "image" ? 1 : MAX_LOCATION_ITEMS),
+          title: textValue(item.title, 220), body: textValue(item.body),
+          href: widget === "video" ? locationVideoId(item.href) : locationHref(item.href),
+        })).filter((item) => item.title || item.body || item.href).slice(0, widget === "image" || widget === "video" ? 1 : MAX_LOCATION_ITEMS),
       }),
     });
   }
@@ -225,14 +271,33 @@ export function applyLocationSharedDesign(layout: LocationLayout, shared?: Locat
       ...fallback, ...local, theme: local.theme ?? fallback.theme,
       heroLayout: local.heroLayout ?? fallback.heroLayout, heroImage: local.heroImage ?? fallback.heroImage,
       copy: { ...fallback.copy, ...local.copy }, style: { ...fallback.style, ...local.style },
+      featureDevices: { ...fallback.featureDevices, ...local.featureDevices },
       trust: local.trust ?? fallback.trust, crumbs: local.crumbs ?? fallback.crumbs,
       guide: local.guide ?? fallback.guide, guideDetails: local.guideDetails ?? fallback.guideDetails,
     },
     rows: layout.rows.map((row) => {
       const template = sharedRows.get(row.id);
-      return template ? { ...row, heading: row.heading || template.heading, style: { ...template.style, ...row.style } } : row;
+      if (!template) return row;
+      const responsive = Object.fromEntries(LOCATION_BREAKPOINTS.map((breakpoint) => [
+        breakpoint, { ...template.style.responsive?.[breakpoint], ...row.style.responsive?.[breakpoint] },
+      ]));
+      return { ...row, heading: row.heading || template.heading, style: { ...template.style, ...row.style, responsive } };
     }),
   };
+}
+
+export function locationVideoId(value: unknown) {
+  const input = textValue(value, 1000);
+  if (/^[\w-]{11}$/.test(input)) return input;
+  try {
+    const url = new URL(input);
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    const id = url.hostname === "youtu.be" ? url.pathname.slice(1)
+      : ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname) ? url.searchParams.get("v") : null;
+    return id && /^[\w-]{11}$/.test(id) ? id : "";
+  } catch {
+    return "";
+  }
 }
 
 export function locationTokens(value: string, tokens: { service: string; location: string; city: string }) {
