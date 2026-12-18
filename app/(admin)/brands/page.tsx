@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { getBrowserClient } from '@/lib/supabase'
 import { Search, ArrowRight, Car, Bike, Loader2 } from 'lucide-react'
 import { clsx } from 'clsx'
+import { CreateBrandForm } from '@/components/brand-pages/CreateBrandForm'
 
 const TYPES = ['', 'car', 'bike']
 
@@ -21,7 +22,7 @@ export default function BrandsPage() {
   const load = async () => {
     setLoading(true)
     let q = sb.from('brand_pages')
-      .select('id,slug,brand_name,vehicle_type,tagline,logo_url,meta_title,is_active')
+      .select('id,slug,brand_name,vehicle_type,tagline,logo_url,meta_title,is_active,display_name:page_layout->>displayName')
       .order('vehicle_type')
       .order('sort_order')
     if (vehicleType) q = q.eq('vehicle_type', vehicleType)
@@ -35,6 +36,7 @@ export default function BrandsPage() {
   const filtered = brands.filter((b) =>
     !search ||
     String(b.brand_name ?? '').toLowerCase().includes(search.toLowerCase()) ||
+    String(b.display_name ?? '').toLowerCase().includes(search.toLowerCase()) ||
     String(b.slug ?? '').toLowerCase().includes(search.toLowerCase())
   )
 
@@ -58,6 +60,13 @@ export default function BrandsPage() {
           </p>
         </div>
       </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Link href="/brands/directory" className="admin-btn-secondary">Edit brand directory</Link>
+        <Link href="/brands/shared-sections" className="admin-btn-secondary">Edit shared sections</Link>
+      </div>
+
+      <CreateBrandForm />
 
       <div className="flex gap-3 flex-wrap">
         <div className="flex gap-1 bg-[#1a1d27] border border-[#2a2d3e] rounded-xl p-1 flex-wrap">
@@ -93,9 +102,10 @@ export default function BrandsPage() {
                     className="admin-card p-4 flex items-start gap-3 hover:border-blue-500/30 transition-all group">
                     <div className="flex-1 min-w-0">
                       <p className="font-semibold text-[#e2e8f0] text-sm truncate group-hover:text-blue-400 transition-colors">
-                        {String(b.brand_name ?? '—')}
+                        {String((b.display_name || b.brand_name) ?? '—')}
                       </p>
                       <p className="text-xs text-[#6b7280] truncate mt-0.5">{String(b.tagline ?? 'No tagline set')}</p>
+                      <p className="mt-1 text-xs text-slate-400">{b.is_active ? 'Published' : 'Unpublished'}</p>
                       {!b.meta_title && (
                         <p className="text-xs text-amber-400 font-semibold mt-1">Missing SEO content</p>
                       )}

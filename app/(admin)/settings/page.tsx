@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getBrowserClient } from '@/lib/supabase'
 import { showToast } from '@/components/ui/Toast'
 import { revalidateSiteSettings } from '@/lib/actions'
+import { BRAND_SETTINGS_KEYS } from '@/lib/brand-layout'
+import { LOCATION_SHARED_DESIGN } from '@/lib/locationServiceBuilder'
 import {
   CheckCircle,
   Loader2,
@@ -101,6 +103,7 @@ export default function SiteSettingsPage() {
     const { data, error } = await sb
       .from('site_settings')
       .select('key,value,group_name,label,description,input_type,sort_order,is_public,updated_at')
+      .neq('key', BRAND_SETTINGS_KEYS.directory).neq('key', BRAND_SETTINGS_KEYS.shared).neq('key', LOCATION_SHARED_DESIGN)
       .order('group_name', { ascending: true })
       .order('sort_order', { ascending: true })
       .order('key', { ascending: true })
@@ -184,6 +187,15 @@ export default function SiteSettingsPage() {
 
   const createSetting = async () => {
     const key = normalizeKey(newSetting.key)
+
+    if (key === LOCATION_SHARED_DESIGN) {
+      showToast('error', 'Edit this setting from the Location Services section.')
+      return
+    }
+    if (Object.values(BRAND_SETTINGS_KEYS).some((reserved) => reserved === key)) {
+      showToast('error', 'Edit this setting from the Brand Pages section.')
+      return
+    }
 
     if (!key || !newSetting.label.trim()) {
       showToast('error', 'Setting key and label are required.')

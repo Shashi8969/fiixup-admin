@@ -28,7 +28,8 @@ import { ImportContentModal } from '@/components/posts/editor/ImportContentModal
 import { LinkOptionsProvider } from '@/components/posts/editor/LinkOptionsContext'
 import type { Block }       from '@/components/posts/editor/types'
 import { toBlocks, stripIds } from '@/utils/posts/blockUtils'
-import { PageLayoutEditor, type PageLayoutRow } from '@/components/location-services/editor/PageLayoutEditor'
+import { LocationVisualBuilder } from '@/components/location-services/editor/LocationVisualBuilder'
+import { saveLocationServiceDetails } from '@/lib/locationServiceBuilderActions'
 import {
   ArrowLeft, ExternalLink, RefreshCw, Loader2,
   Globe, BarChart2, ClipboardPaste,
@@ -49,6 +50,7 @@ import {
 
 // ── Tabs ──────────────────────────────────────────────────────────────────────
 const TABS = [
+  { id: 'layout',      label: 'Visual Builder' },
   { id: 'seo',         label: 'SEO'         },
   { id: 'preview',     label: 'Preview'     },
   { id: 'hero',        label: 'Hero'        },
@@ -61,7 +63,6 @@ const TABS = [
   { id: 'images',      label: 'Images'      },
   { id: 'schema',      label: 'Schema'      },
   { id: 'seo_content', label: 'SEO Content' },
-  { id: 'layout',      label: 'Page Layout'},
   { id: 'analytics',   label: 'Analytics'  },
 ] as const
 type TabId = typeof TABS[number]['id']
@@ -72,7 +73,7 @@ export default function LSEditorPage() {
   const { id }  = useParams() as { id: string }
   const sb      = getBrowserClient()
 
-  const [tab,      setTab]      = useState<TabId>('seo')
+  const [tab,      setTab]      = useState<TabId>('layout')
   const [loading,  setLoading]  = useState(true)
   const [ls,       setLs]       = useState<Row | null>(null)
   const [pricing,  setPricing]  = useState<Row[]>([])
@@ -88,7 +89,6 @@ export default function LSEditorPage() {
   const [blocks,   setBlocks]   = useState<Block[]>([])
   const [savingBlocks, setSavingBlocks] = useState(false)
   const [showImport, setShowImport] = useState(false)
-  const [savingLayout, setSavingLayout] = useState(false)
 
   // ── Fetch ALL ──────────────────────────────────────────────────────────────
   const fetchAll = useCallback(async () => {
@@ -156,51 +156,23 @@ export default function LSEditorPage() {
   if (!ls) return <div className="text-red-400 p-8">Location service not found: {id}</div>
 
   // ── Save LS column ─────────────────────────────────────────────────────────
-  const saveLS = (col: string) => async (val: unknown) => {
-    const { error } = await sb.from('location_services')
-      .update({ [col]: val, updated_at: new Date().toISOString() }).eq('id', id)
-    if (error) { showToast('error', error.message); return { success: false, error: error.message } }
-    setLs(p => p ? { ...p, [col]: val } : p)
-    showToast('success', `Saved — seo_pages rebuilding automatically`)
-    return { success: true, message: 'Saved' }
+  const saveDetails = async (patch: Row) => {
+    const result = await saveLocationServiceDetails(id, patch).catch(() => ({ success: false as const, error: 'The save could not be confirmed. Check the current page before retrying.' }))
+    if (!result.success) {
+      showToast('error', result.error)
+      return result
+    }
+    setLs((current) => current ? { ...current, ...patch, updated_at: result.updatedAt } : current)
+    const message = result.refreshed ? 'Saved' : 'Saved. The public cache will refresh on its next update.'
+    showToast('success', message)
+    return { success: true as const, message }
   }
-
-  const saveLSNum = (col: string) => async (val: string) => {
-    const num = parseFloat(val) || 0
-    const { error } = await sb.from('location_services')
-      .update({ [col]: num, updated_at: new Date().toISOString() }).eq('id', id)
-    if (error) { showToast('error', error.message); return { success: false, error: error.message } }
-    setLs(p => p ? { ...p, [col]: num } : p)
-    showToast('success', 'Saved')
-    return { success: true, message: 'Saved' }
-  }
-
-  const saveLSJson = (col: string) => async (val: string) => {
-    try {
-      const parsed = JSON.parse(val)
-      const { error } = await sb.from('location_services')
-        .update({ [col]: parsed, updated_at: new Date().toISOString() }).eq('id', id)
-      if (error) { showToast('error', error.message); return { success: false, error: error.message } }
-      setLs(p => p ? { ...p, [col]: parsed } : p)
-      showToast('success', 'Saved')
-      return { success: true, message: 'Saved' }
-    } catch { return { success: false, error: 'Invalid JSON' } }
-  }
-
-  const saveLSPatch = async (patch: Record<string, unknown>) => {
-    const { error } = await sb.from('location_services')
-      .update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)
-    if (error) return { success: false, error: error.message }
-    setLs(p => p ? { ...p, ...patch } : p)
-    return { success: true, message: 'Schema saved' }
-  }
-
-  const saveLSBool = async (col: string, val: boolean) => {
-    const { error } = await sb.from('location_services')
-      .update({ [col]: val, updated_at: new Date().toISOString() }).eq('id', id)
-    if (error) { showToast('error', error.message); return }
-    setLs(p => p ? { ...p, [col]: val } : p)
-    showToast('success', 'Saved')
+  const saveLS = (col: string) => (value: unknown) => saveDetails({ [col]: value })
+  const saveLSNum = (col: string) => (value: string) => saveDetails({ [col]: Number.parseFloat(value) || 0 })
+  const saveLSJson = (col: string) => async (value: string) => {
+    let parsed: unknown
+    try { parsed = JSON.parse(value) } catch { return { success: false as const, error: 'Invalid JSON' } }
+    return saveDetails({ [col]: parsed })
   }
 
   // NULL selection = every canonical row is used (the default "whole
@@ -214,11 +186,7 @@ export default function LSEditorPage() {
     // a full explicit list — keeps "whole package" and "everything picked"
     // indistinguishable in the data, matching how it behaves either way.
     const normalized = nextIds && nextIds.length === canonicalRows.length ? null : nextIds
-    const { error } = await sb.from('location_services')
-      .update({ pricing_row_selection: normalized, updated_at: new Date().toISOString() }).eq('id', id)
-    if (error) { showToast('error', error.message); return }
-    setLs(p => p ? { ...p, pricing_row_selection: normalized } : p)
-    showToast('success', 'Saved — seo_pages rebuilding automatically')
+    await saveDetails({ pricing_row_selection: normalized })
   }
 
   const toggleRow = (rowId: string) => {
@@ -248,22 +216,14 @@ export default function LSEditorPage() {
     await fetchAll()
   }
 
-  const saveLayout = async (rows: PageLayoutRow[]) => {
-    setSavingLayout(true)
-    await saveLS('page_layout')(rows)
-    setSavingLayout(false)
-  }
-
   const saveContentBlocks = async (bl: Block[]) => {
     setSavingBlocks(true)
     const stripped = stripIds(bl)
-    const { error } = await sb.from('location_services')
-      .update({ content_blocks: stripped, updated_at: new Date().toISOString() }).eq('id', id)
-    setSavingBlocks(false)
-    if (error) { showToast('error', error.message); return }
-    setBlocks(bl)
-    setLs(p => p ? { ...p, content_blocks: stripped } : p)
-    showToast('success', 'Content blocks saved')
+    try {
+      if ((await saveDetails({ content_blocks: stripped })).success) setBlocks(bl)
+    } finally {
+      setSavingBlocks(false)
+    }
   }
 
   // Child tables remain editable for compatibility, while location_services is
@@ -286,9 +246,7 @@ export default function LSEditorPage() {
       date: s(row.date_label),
     }))
 
-    const { error: updateError } = await sb.from('location_services')
-      .update({ testimonials, updated_at: new Date().toISOString() }).eq('id', id)
-    if (updateError) showToast('error', `Review saved locally but master sync failed: ${updateError.message}`)
+    await saveDetails({ testimonials })
     await fetchAll()
   }
 
@@ -302,9 +260,12 @@ export default function LSEditorPage() {
       answer: s(row.answer),
     }))
 
-    const { error: updateError } = await sb.from('location_services')
-      .update({ faqs: faqPayload, updated_at: new Date().toISOString() }).eq('id', id)
-    if (updateError) showToast('error', `FAQ saved locally but master sync failed: ${updateError.message}`)
+    const libraryItems = new Set(faqs.map((row) => JSON.stringify([s(row.question), s(row.answer)])))
+    const manual = (Array.isArray(ls.faqs) ? ls.faqs as Row[] : []).map((row) => ({
+      question: s(row.q ?? row.question), answer: s(row.a ?? row.answer),
+    })).filter(({ question, answer }) => question && answer && !libraryItems.has(JSON.stringify([question, answer])))
+    const manualQuestions = new Set(manual.map(({ question }) => question))
+    await saveDetails({ faqs: [...manual, ...faqPayload.filter(({ question }) => !manualQuestions.has(question))] })
     await fetchAll()
   }
 
@@ -319,12 +280,11 @@ export default function LSEditorPage() {
       category: s(row.category),
     }))
 
-    const { error: updateError } = await sb.from('location_services')
-      .update({ related_services: relatedServices, updated_at: new Date().toISOString() }).eq('id', id)
-    if (updateError) showToast('error', `Related service saved locally but master sync failed: ${updateError.message}`)
+    await saveDetails({ related_services: relatedServices })
     await fetchAll()
   }
 
+  const servicePath = '/' + [s(ls.city_slug), s(ls.area_slug), s(ls.service_slug)].filter(Boolean).join('/')
   const liveUrl = s(ls.canonical_url).startsWith('http')
     ? s(ls.canonical_url)
     : publicSiteUrl(`/${s(ls.city_slug)}${s(ls.area_slug) ? '/'+s(ls.area_slug) : ''}/${s(ls.service_slug)}`)
@@ -348,7 +308,7 @@ export default function LSEditorPage() {
               {ls.is_city_level
                 ? <span className="bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded-full text-xs">City-level</span>
                 : <span className="bg-purple-500/10 text-purple-400 px-2 py-0.5 rounded-full text-xs">Area-level</span>}
-              <Toggle value={Boolean(ls.is_active)} onChange={v => saveLSBool('is_active', v)} label="Active" />
+              <Toggle value={Boolean(ls.is_active)} onChange={v => saveDetails({ is_active: v })} label="Active" />
             </div>
           </div>
         </div>
@@ -727,7 +687,7 @@ export default function LSEditorPage() {
           faqs={faqs}
           selectedTypes={(Array.isArray(ls.schema_types) ? ls.schema_types : undefined) as SchemaEntityType[] | undefined}
           overrides={(ls.schema_overrides && typeof ls.schema_overrides === 'object' ? ls.schema_overrides : {}) as Record<string, unknown>}
-          onSave={saveLSPatch}
+          onSave={saveDetails}
         />
       )}
 
@@ -793,17 +753,9 @@ export default function LSEditorPage() {
       )}
 
       {/* ══════════════ PAGE LAYOUT ══════════════ */}
-      {tab === 'layout' && (
-        <div className="admin-card p-6">
-          <h2 className="admin-section-title mb-1">Page Layout</h2>
-          <PageLayoutEditor
-            key={JSON.stringify(ls.page_layout)}
-            value={(Array.isArray(ls.page_layout) ? ls.page_layout : []) as PageLayoutRow[]}
-            onSave={saveLayout}
-            saving={savingLayout}
-          />
-        </div>
-      )}
+      {tab === 'layout' && <LocationVisualBuilder key={id} row={ls} path={servicePath}
+        onSaved={(patch) => setLs((current) => current ? { ...current, ...patch } : current)}
+        openDetails={(tabId) => { if (TABS.some((tab) => tab.id === tabId)) setTab(tabId as TabId) }} />}
 
       {/* ══════════════ ANALYTICS ══════════════ */}
       {tab === 'analytics' && (

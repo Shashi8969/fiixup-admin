@@ -1,7 +1,7 @@
 'use client'
 // app/(admin)/location-services/page.tsx
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link                    from 'next/link'
 import { getBrowserClient }    from '@/lib/supabase'
 import { CreateLSModal }       from '@/components/create/CreateLSModal'
@@ -16,31 +16,40 @@ export default function LocationServicesPage() {
   const [area,       setArea]       = useState('')
   const [showCreate, setShowCreate] = useState(false)
 
-  const CITIES = ['bangalore', 'mumbai', 'chennai', 'hyderabad']
-  const CATS   = ['', 'battery', 'tyre', 'oil-change', 'bike-repair', 'towing', 'roadside-assistance', 'general-repair', 'ac-service']
+  const [error, setError] = useState('')
+  const [cities, setCities] = useState([{ slug: 'bangalore', name: 'Bengaluru' }])
 
-  const load = async () => {
+  useEffect(() => {
+    let live = true
+    void getBrowserClient().from('cities').select('slug, name').order('name').then(({ data }) => {
+      if (live && data?.length) setCities(data)
+    })
+    return () => { live = false }
+  }, [])
+
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
-    const sb = getBrowserClient()
-    let q = sb
-      .from('location_services')
-      .select('id, service_slug, service_name, service_category, city_slug, area_slug, is_active, is_city_level, updated_at')
-      .eq('city_slug', city)
-      .order('service_category')
-      .order('service_name')
-    if (category) q = q.eq('service_category', category)
-    const { data } = await q
+    setError('')
+    const query = getBrowserClient().from('location_services')
+      .select('id, service_slug, service_name, service_category, city_slug, area_slug, is_active, is_city_level')
+      .eq('city_slug', city).order('service_category').order('service_name').order('id')
+    const { data, error } = await (signal ? query.abortSignal(signal) : query)
+    if (signal?.aborted) return
     setRows(data ?? [])
+    setError(error ? 'Location services could not be loaded.' : '')
     setLoading(false)
-  }
+  }, [city])
 
-  useEffect(() => { load() }, [city, category])
+  useEffect(() => {
+    const request = new AbortController()
+    void load(request.signal)
+    return () => request.abort()
+  }, [load])
 
-  const filtered = rows.filter((r) =>
-    !search ||
-    String(r.service_name).toLowerCase().includes(search.toLowerCase()) ||
-    String(r.service_slug).toLowerCase().includes(search.toLowerCase())
-  )
+  const categories = [...new Set(rows.map((row) => String(row.service_category ?? '')).filter(Boolean))].sort()
+  const term = search.trim().toLowerCase()
+  const filtered = rows.filter((row) => (!category || row.service_category === category)
+    && [row.service_name, row.service_slug, row.area_slug].some((value) => String(value ?? '').toLowerCase().includes(term)))
 
   const areaOptions = Array.from(new Set(
     rows
@@ -87,39 +96,32 @@ export default function LocationServicesPage() {
             Location Services
           </h1>
           <p className="text-[#94a3b8] text-sm mt-1">
-            Edit pricing, FAQs, testimonials and content for each service.
+            Build and preview city and neighbourhood service pages.
           </p>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <Link href="/location-services/shared-design" className="admin-btn-secondary">Edit shared design</Link>
         <button onClick={() => setShowCreate(true)} className="admin-btn-primary">
           <Plus className="w-4 h-4" /> New Location Service
         </button>
+        </div>
       </div>
-      <CreateLSModal open={showCreate} onClose={() => setShowCreate(false)} onCreated={load} />
+      <CreateLSModal open={showCreate} onClose={() => setShowCreate(false)} onCreated={() => { void load() }} />
 
       {/* Filters */}
       <div className="flex flex-wrap gap-3">
-        <div className="flex gap-1 bg-[#1a1d27] border border-[#2a2d3e] rounded-xl p-1">
-          {CITIES.map((c) => (
-            <button
-              key={c}
-              onClick={() => { setCity(c); setArea('') }}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all capitalize ${
-                city === c ? 'tab-active' : 'tab-inactive'
-              }`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
+        <select value={city} onChange={(event) => { setCity(event.target.value); setArea(''); setCategory('') }}
+          className="admin-input w-auto min-w-44" aria-label="Filter by city">
+          {cities.map(({ slug, name }) => <option key={slug} value={slug}>{name}</option>)}
+        </select>
 
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value)}
           className="admin-input w-auto"
         >
-          {CATS.map((c) => (
-            <option key={c} value={c}>{c || 'All Categories'}</option>
-          ))}
+          <option value="">All Categories</option>
+          {categories.map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
 
         <select
@@ -146,6 +148,7 @@ export default function LocationServicesPage() {
         </div>
       </div>
 
+      {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
       {loading ? (
         <div className="text-center text-[#6b7280] py-16">Loading…</div>
       ) : (
