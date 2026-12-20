@@ -29,8 +29,9 @@ async function revalidateMainSite(paths: string[]) {
 
   await Promise.allSettled(
     uniquePaths.map((path) =>
-      fetch(`${siteUrl}/api/revalidate?secret=${secret}&path=${encodeURIComponent(path)}`, {
+      fetch(`${siteUrl}/api/revalidate?path=${encodeURIComponent(path)}`, {
         method: 'POST',
+        headers: { 'x-revalidate-secret': secret },
         cache:  'no-store',
       })
     )
@@ -913,8 +914,9 @@ export async function revalidateSiteSettings(): Promise<ActionResult> {
     return { success: false, error: 'REVALIDATE_SECRET is missing in admin environment.' }
   }
 
-  const response = await fetch(`${siteUrl}/api/revalidate?secret=${secret}&tag=site-settings`, {
+  const response = await fetch(`${siteUrl}/api/revalidate?tag=site-settings`, {
     method: 'POST',
+    headers: { 'x-revalidate-secret': secret },
     cache: 'no-store',
   })
 
@@ -934,8 +936,9 @@ async function revalidateMainSiteTag(tag: string): Promise<ActionResult> {
     return { success: false, error: 'REVALIDATE_SECRET is missing in admin environment.' }
   }
 
-  const response = await fetch(`${siteUrl}/api/revalidate?secret=${secret}&tag=${encodeURIComponent(tag)}`, {
+  const response = await fetch(`${siteUrl}/api/revalidate?tag=${encodeURIComponent(tag)}`, {
     method: 'POST',
+    headers: { 'x-revalidate-secret': secret },
     cache: 'no-store',
   })
 
@@ -995,8 +998,9 @@ export async function clearAllCache(): Promise<ActionResult> {
     return { success: false, error: 'REVALIDATE_SECRET is missing in admin environment.' }
   }
 
-  const response = await fetch(`${siteUrl}/api/revalidate?secret=${secret}&path=all`, {
+  const response = await fetch(`${siteUrl}/api/revalidate?path=all`, {
     method: 'POST',
+    headers: { 'x-revalidate-secret': secret },
     cache: 'no-store',
   })
 
