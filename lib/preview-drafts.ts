@@ -1,6 +1,6 @@
 'use server'
 
-import { getServiceClient } from './supabase'
+import { adminAccessError, getCmsAdminClient } from './cms-admin'
 import type { ActionResult } from './actions'
 
 type PreviewDraftInput = {
@@ -17,7 +17,8 @@ type PreviewDraftInput = {
 const TABLE_WHITELIST = new Set(['posts', 'cities', 'services', 'city_service_pages', 'location_services'])
 
 export async function upsertPreviewDraft(input: PreviewDraftInput): Promise<ActionResult & { token?: string; previewPath?: string }> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const patch = {
     content_type: input.contentType,
     source_table: input.sourceTable,
@@ -39,8 +40,10 @@ export async function upsertPreviewDraft(input: PreviewDraftInput): Promise<Acti
 }
 
 export async function publishPreviewDraft(token: string): Promise<ActionResult> {
-  const sb = getServiceClient()
-  const { data: draft, error: draftError } = await sb.from('preview_drafts').select('*').eq('token', token).single()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
+  const { data: draft, error: draftError } = await sb.from('preview_drafts').select('*').eq('token', token)
+    .gt('expires_at', new Date().toISOString()).single()
   if (draftError || !draft) return { success: false, error: draftError?.message ?? 'Preview draft not found' }
   if (!TABLE_WHITELIST.has(String(draft.source_table))) return { success: false, error: 'Blocked unknown source table' }
 

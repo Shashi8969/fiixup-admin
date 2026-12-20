@@ -3,8 +3,8 @@
 // All Server Actions — save to Supabase + trigger ISR revalidation on main site
 // Called directly from Client Components via action={} or form actions
 
-import { getServiceClient } from './supabase'
-import { revalidatePath as nextRevalidatePath } from 'next/cache'
+import { adminAccessError, getCmsAdminClient, isCmsAdmin } from './cms-admin'
+import { refreshPublicSite } from './public-site-revalidation'
 import { sanitizeWriteData } from './validation'
 import { displayDatesFromUtcIso, formatIst, isPostStatus } from '@/utils/publishing/schedule'
 
@@ -18,23 +18,14 @@ export type ActionResult =
 // ── ISR Revalidation ──────────────────────────────────────────────────────────
 // Calls the main site's revalidation endpoint so live pages update immediately
 
-async function revalidateMainSite(paths: string[]) {
-  const secret = process.env.REVALIDATE_SECRET
-  const siteUrl = process.env.MAIN_SITE_URL ?? 'https://fiixup.in'
-  if (!secret) return
+async function revalidateMainSite(paths: string[], tag?: 'location-services') {
+  const uniquePaths = [...new Set(paths.filter(Boolean))].slice(0, 8)
+  const results = await Promise.all(uniquePaths.map((path) => refreshPublicSite(tag ? { path, tag } : { path })))
+  return results.every(Boolean)
+}
 
-  // Keep admin saves light: remove duplicate paths and avoid firing many requests
-  // when one editor save touches the same parent page repeatedly.
-  const uniquePaths = Array.from(new Set(paths.filter(Boolean))).slice(0, 8)
-
-  await Promise.allSettled(
-    uniquePaths.map((path) =>
-      fetch(`${siteUrl}/api/revalidate?secret=${secret}&path=${encodeURIComponent(path)}`, {
-        method: 'POST',
-        cache:  'no-store',
-      })
-    )
-  )
+function savedMessage(message: string, refreshed: boolean): ActionResult {
+  return { success: true, message: refreshed ? message : message + ' The public cache will update on its next refresh.' }
 }
 
 // ── CITIES ────────────────────────────────────────────────────────────────────
@@ -44,7 +35,8 @@ export async function saveCity(
   citySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('cities')
     .update({ ...sanitizeWriteData(data), updated_at: new Date().toISOString() })
@@ -52,8 +44,7 @@ export async function saveCity(
 
   if (error) return { success: false, error: error.message }
 
-  await revalidateMainSite([`/${citySlug}`, '/'])
-  return { success: true, message: `${citySlug} saved and live site updated.` }
+  return savedMessage(`${citySlug} saved.`, await revalidateMainSite([`/${citySlug}`, '/']))
 }
 
 export async function saveCityTestimonial(
@@ -61,15 +52,15 @@ export async function saveCityTestimonial(
   citySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('city_testimonials')
     .update(sanitizeWriteData(data))
     .eq('id', testimonialId)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/${citySlug}`])
-  return { success: true, message: 'Testimonial saved.' }
+  return savedMessage('Testimonial saved.', await revalidateMainSite([`/${citySlug}`]))
 }
 
 export async function addCityTestimonial(
@@ -77,29 +68,29 @@ export async function addCityTestimonial(
   citySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('city_testimonials')
     .insert({ ...sanitizeWriteData(data), city_id: cityId, source: 'manual', verified: true })
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/${citySlug}`])
-  return { success: true, message: 'Testimonial added.' }
+  return savedMessage('Testimonial added.', await revalidateMainSite([`/${citySlug}`]))
 }
 
 export async function deleteCityTestimonial(
   testimonialId: string,
   citySlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('city_testimonials')
     .delete()
     .eq('id', testimonialId)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/${citySlug}`])
-  return { success: true, message: 'Testimonial deleted.' }
+  return savedMessage('Testimonial deleted.', await revalidateMainSite([`/${citySlug}`]))
 }
 
 export async function saveCityFaq(
@@ -107,15 +98,15 @@ export async function saveCityFaq(
   citySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('city_faqs')
     .update(sanitizeWriteData(data))
     .eq('id', faqId)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/${citySlug}`])
-  return { success: true, message: 'FAQ saved.' }
+  return savedMessage('FAQ saved.', await revalidateMainSite([`/${citySlug}`]))
 }
 
 export async function addCityFaq(
@@ -123,25 +114,25 @@ export async function addCityFaq(
   citySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('city_faqs')
     .insert({ ...sanitizeWriteData(data), city_id: cityId })
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/${citySlug}`])
-  return { success: true, message: 'FAQ added.' }
+  return savedMessage('FAQ added.', await revalidateMainSite([`/${citySlug}`]))
 }
 
 export async function deleteCityFaq(
   faqId: string,
   citySlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('city_faqs').delete().eq('id', faqId)
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/${citySlug}`])
-  return { success: true, message: 'FAQ deleted.' }
+  return savedMessage('FAQ deleted.', await revalidateMainSite([`/${citySlug}`]))
 }
 
 // ── LOCATION SERVICES ─────────────────────────────────────────────────────────
@@ -153,7 +144,8 @@ export async function saveLocationService(
   areaSlug: string | null,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('location_services')
     .update({ ...sanitizeWriteData(data), updated_at: new Date().toISOString() })
@@ -164,8 +156,7 @@ export async function saveLocationService(
   const paths = areaSlug
     ? [`/${citySlug}/${areaSlug}/${serviceSlug}`]
     : [`/${citySlug}/${serviceSlug}`]
-  await revalidateMainSite(paths)
-  return { success: true, message: 'Service saved and live site updated.' }
+  return savedMessage('Service saved.', await revalidateMainSite(paths, 'location-services'))
 }
 
 export async function saveLsPricingRow(
@@ -175,7 +166,8 @@ export async function saveLsPricingRow(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('ls_pricing_rows')
     .update(sanitizeWriteData(data))
@@ -184,8 +176,7 @@ export async function saveLsPricingRow(
   if (error) return { success: false, error: error.message }
   // Touch parent to trigger JSONB sync
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'Pricing row saved.' }
+  return savedMessage('Pricing row saved.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 export async function addLsPricingRow(
@@ -194,15 +185,15 @@ export async function addLsPricingRow(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('ls_pricing_rows')
     .insert({ ...sanitizeWriteData(data), location_service_id: lsId })
 
   if (error) return { success: false, error: error.message }
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'Pricing row added.' }
+  return savedMessage('Pricing row added.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 export async function deleteLsPricingRow(
@@ -211,12 +202,12 @@ export async function deleteLsPricingRow(
   citySlug: string,
   serviceSlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('ls_pricing_rows').delete().eq('id', rowId)
   if (error) return { success: false, error: error.message }
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'Pricing row deleted.' }
+  return savedMessage('Pricing row deleted.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 export async function saveLsTestimonial(
@@ -226,12 +217,12 @@ export async function saveLsTestimonial(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('ls_testimonials').update(sanitizeWriteData(data)).eq('id', testId)
   if (error) return { success: false, error: error.message }
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'Testimonial saved.' }
+  return savedMessage('Testimonial saved.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 export async function addLsTestimonial(
@@ -240,15 +231,15 @@ export async function addLsTestimonial(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('ls_testimonials')
     .insert({ ...sanitizeWriteData(data), location_service_id: lsId, source: 'manual', verified: true })
 
   if (error) return { success: false, error: error.message }
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'Testimonial added.' }
+  return savedMessage('Testimonial added.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 export async function deleteLsTestimonial(
@@ -257,12 +248,12 @@ export async function deleteLsTestimonial(
   citySlug: string,
   serviceSlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('ls_testimonials').delete().eq('id', testId)
   if (error) return { success: false, error: error.message }
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'Testimonial deleted.' }
+  return savedMessage('Testimonial deleted.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 export async function saveLsFaq(
@@ -272,12 +263,12 @@ export async function saveLsFaq(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('ls_faqs').update(sanitizeWriteData(data)).eq('id', faqId)
   if (error) return { success: false, error: error.message }
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'FAQ saved.' }
+  return savedMessage('FAQ saved.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 export async function addLsFaq(
@@ -286,15 +277,15 @@ export async function addLsFaq(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('ls_faqs')
     .insert({ ...sanitizeWriteData(data), location_service_id: lsId })
 
   if (error) return { success: false, error: error.message }
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'FAQ added.' }
+  return savedMessage('FAQ added.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 export async function deleteLsFaq(
@@ -303,12 +294,12 @@ export async function deleteLsFaq(
   citySlug: string,
   serviceSlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('ls_faqs').delete().eq('id', faqId)
   if (error) return { success: false, error: error.message }
   await sb.from('location_services').update({ updated_at: new Date().toISOString() }).eq('id', lsId)
-  await revalidateMainSite([`/${citySlug}/${serviceSlug}`])
-  return { success: true, message: 'FAQ deleted.' }
+  return savedMessage('FAQ deleted.', await revalidateMainSite([`/${citySlug}/${serviceSlug}`], 'location-services'))
 }
 
 // ── CITY SERVICE PAGES ────────────────────────────────────────────────────────
@@ -319,15 +310,15 @@ export async function saveCityServicePage(
   categorySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('city_service_pages')
     .update({ ...sanitizeWriteData(data), updated_at: new Date().toISOString() })
     .eq('id', cspId)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'Category page saved.' }
+  return savedMessage('Category page saved.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function saveCspPricingRow(
@@ -337,12 +328,12 @@ export async function saveCspPricingRow(
   categorySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('csp_pricing_rows').update(sanitizeWriteData(data)).eq('id', rowId)
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'Pricing row saved.' }
+  return savedMessage('Pricing row saved.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function addCspPricingRow(
@@ -351,15 +342,15 @@ export async function addCspPricingRow(
   categorySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('csp_pricing_rows')
     .insert({ ...sanitizeWriteData(data), city_service_page_id: cspId })
 
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'Pricing row added.' }
+  return savedMessage('Pricing row added.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function deleteCspPricingRow(
@@ -368,12 +359,12 @@ export async function deleteCspPricingRow(
   citySlug: string,
   categorySlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('csp_pricing_rows').delete().eq('id', rowId)
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'Pricing row deleted.' }
+  return savedMessage('Pricing row deleted.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function saveCspFaq(
@@ -383,12 +374,12 @@ export async function saveCspFaq(
   categorySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('csp_faqs').update(sanitizeWriteData(data)).eq('id', faqId)
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'FAQ saved.' }
+  return savedMessage('FAQ saved.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function addCspFaq(
@@ -397,15 +388,15 @@ export async function addCspFaq(
   categorySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('csp_faqs')
     .insert({ ...sanitizeWriteData(data), city_service_page_id: cspId })
 
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'FAQ added.' }
+  return savedMessage('FAQ added.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function deleteCspFaq(
@@ -414,12 +405,12 @@ export async function deleteCspFaq(
   citySlug: string,
   categorySlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('csp_faqs').delete().eq('id', faqId)
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'FAQ deleted.' }
+  return savedMessage('FAQ deleted.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function saveCspTestimonial(
@@ -429,12 +420,12 @@ export async function saveCspTestimonial(
   categorySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('csp_testimonials').update(sanitizeWriteData(data)).eq('id', testId)
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'Testimonial saved.' }
+  return savedMessage('Testimonial saved.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function addCspTestimonial(
@@ -443,15 +434,15 @@ export async function addCspTestimonial(
   categorySlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('csp_testimonials')
     .insert({ ...sanitizeWriteData(data), city_service_page_id: cspId, source: 'manual', verified: true })
 
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'Testimonial added.' }
+  return savedMessage('Testimonial added.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 export async function deleteCspTestimonial(
@@ -460,12 +451,12 @@ export async function deleteCspTestimonial(
   citySlug: string,
   categorySlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('csp_testimonials').delete().eq('id', testId)
   if (error) return { success: false, error: error.message }
   await sb.from('city_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', cspId)
-  await revalidateMainSite([`/${citySlug}/services/${categorySlug}`])
-  return { success: true, message: 'Testimonial deleted.' }
+  return savedMessage('Testimonial deleted.', await revalidateMainSite([`/${citySlug}/services/${categorySlug}`]))
 }
 
 // ── GLOBAL SERVICE PAGES ──────────────────────────────────────────────────────
@@ -477,15 +468,15 @@ export async function saveGlobalServicePage(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('global_service_pages')
     .update({ ...sanitizeWriteData(data), updated_at: new Date().toISOString() })
     .eq('id', gspId)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/${serviceSlug}`])
-  return { success: true, message: 'Page saved.' }
+  return savedMessage('Page saved.', await revalidateMainSite([`/${serviceSlug}`]))
 }
 
 export async function saveGspPricingRow(
@@ -494,12 +485,12 @@ export async function saveGspPricingRow(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('gsp_pricing_rows').update(sanitizeWriteData(data)).eq('id', rowId)
   if (error) return { success: false, error: error.message }
   await sb.from('global_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', gspId)
-  await revalidateMainSite([`/${serviceSlug}`])
-  return { success: true, message: 'Pricing row saved.' }
+  return savedMessage('Pricing row saved.', await revalidateMainSite([`/${serviceSlug}`]))
 }
 
 export async function addGspPricingRow(
@@ -507,12 +498,12 @@ export async function addGspPricingRow(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('gsp_pricing_rows').insert({ ...sanitizeWriteData(data), gsp_id: gspId })
   if (error) return { success: false, error: error.message }
   await sb.from('global_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', gspId)
-  await revalidateMainSite([`/${serviceSlug}`])
-  return { success: true, message: 'Pricing row added.' }
+  return savedMessage('Pricing row added.', await revalidateMainSite([`/${serviceSlug}`]))
 }
 
 export async function deleteGspPricingRow(
@@ -520,12 +511,12 @@ export async function deleteGspPricingRow(
   gspId: string,
   serviceSlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('gsp_pricing_rows').delete().eq('id', rowId)
   if (error) return { success: false, error: error.message }
   await sb.from('global_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', gspId)
-  await revalidateMainSite([`/${serviceSlug}`])
-  return { success: true, message: 'Pricing row deleted.' }
+  return savedMessage('Pricing row deleted.', await revalidateMainSite([`/${serviceSlug}`]))
 }
 
 export async function saveGspFaq(
@@ -534,12 +525,12 @@ export async function saveGspFaq(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('gsp_faqs').update(sanitizeWriteData(data)).eq('id', faqId)
   if (error) return { success: false, error: error.message }
   await sb.from('global_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', gspId)
-  await revalidateMainSite([`/${serviceSlug}`])
-  return { success: true, message: 'FAQ saved.' }
+  return savedMessage('FAQ saved.', await revalidateMainSite([`/${serviceSlug}`]))
 }
 
 export async function addGspFaq(
@@ -547,12 +538,12 @@ export async function addGspFaq(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('gsp_faqs').insert({ ...sanitizeWriteData(data), gsp_id: gspId })
   if (error) return { success: false, error: error.message }
   await sb.from('global_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', gspId)
-  await revalidateMainSite([`/${serviceSlug}`])
-  return { success: true, message: 'FAQ added.' }
+  return savedMessage('FAQ added.', await revalidateMainSite([`/${serviceSlug}`]))
 }
 
 export async function deleteGspFaq(
@@ -560,12 +551,12 @@ export async function deleteGspFaq(
   gspId: string,
   serviceSlug: string
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('gsp_faqs').delete().eq('id', faqId)
   if (error) return { success: false, error: error.message }
   await sb.from('global_service_pages').update({ updated_at: new Date().toISOString() }).eq('id', gspId)
-  await revalidateMainSite([`/${serviceSlug}`])
-  return { success: true, message: 'FAQ deleted.' }
+  return savedMessage('FAQ deleted.', await revalidateMainSite([`/${serviceSlug}`]))
 }
 
 // ── POSTS ─────────────────────────────────────────────────────────────────────
@@ -575,15 +566,15 @@ export async function savePost(
   postSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('posts')
     .update({ ...sanitizeWriteData(data), updated_at: new Date().toISOString() })
     .eq('id', postId)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/blog/${postSlug}`, '/blog'])
-  return { success: true, message: 'Post saved and live site updated.' }
+  return savedMessage('Post saved.', await revalidateMainSite([`/blog/${postSlug}`, '/blog']))
 }
 
 /**
@@ -638,7 +629,8 @@ export async function schedulePost(
     }
   }
 
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('posts')
     .update({ ...sanitizeWriteData(patch), updated_at: new Date().toISOString() })
@@ -649,16 +641,16 @@ export async function schedulePost(
   // Unpublishing has to purge the live page too, so revalidate the same set
   // either way. /sitemap.xml is included because the posts trigger flips
   // seo_pages.is_active with the status.
-  await revalidateMainSite([`/blog/${postSlug}`, '/blog', '/sitemap.xml'])
+  const refreshed = await revalidateMainSite([`/blog/${postSlug}`, '/blog', '/sitemap.xml'])
 
   const message =
     input.status === 'scheduled'
       ? `Scheduled for ${formatIst(String(patch.publish_at))}.`
       : input.status === 'published'
-        ? 'Published and live site updated.'
-        : `Moved to ${input.status} and removed from the live site.`
+        ? 'Published.'
+        : `Moved to ${input.status}.`
 
-  return { success: true, message }
+  return savedMessage(message, refreshed)
 }
 
 // ── SERVICES ──────────────────────────────────────────────────────────────────
@@ -668,15 +660,15 @@ export async function saveService(
   serviceSlug: string,
   data: Record<string, unknown>
 ): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('services')
     .update({ ...sanitizeWriteData(data), updated_at: new Date().toISOString() })
     .eq('id', serviceId)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([`/services/${serviceSlug}`, '/services'])
-  return { success: true, message: 'Service saved.' }
+  return savedMessage('Service saved.', await revalidateMainSite([`/services/${serviceSlug}`, '/services']))
 }
 
 type RedirectInput = {
@@ -720,7 +712,8 @@ function normalizeRedirectInput(data: RedirectInput) {
 }
 
 export async function listRedirects(): Promise<RedirectListResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { data, error } = await sb
     .from('redirects')
     .select('id,source,destination,is_permanent,is_active,note,created_at,updated_at')
@@ -741,12 +734,12 @@ export async function createRedirect(data: RedirectInput): Promise<ActionResult>
     return { success: false, error: 'Source and destination cannot be the same.' }
   }
 
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('redirects').insert(payload)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([payload.source])
-  return { success: true, message: 'Redirect created.' }
+  return savedMessage('Redirect created.', await refreshPublicSite({ tag: 'redirects' }))
 }
 
 export async function updateRedirect(id: string, data: RedirectInput): Promise<ActionResult> {
@@ -760,24 +753,24 @@ export async function updateRedirect(id: string, data: RedirectInput): Promise<A
     return { success: false, error: 'Source and destination cannot be the same.' }
   }
 
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('redirects')
     .update({ ...payload, updated_at: new Date().toISOString() })
     .eq('id', id)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([payload.source])
-  return { success: true, message: 'Redirect saved.' }
+  return savedMessage('Redirect saved.', await refreshPublicSite({ tag: 'redirects' }))
 }
 
 export async function deleteRedirect(id: string, source: string): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('redirects').delete().eq('id', id)
 
   if (error) return { success: false, error: error.message }
-  await revalidateMainSite([source])
-  return { success: true, message: 'Redirect deleted.' }
+  return savedMessage('Redirect deleted.', await refreshPublicSite({ tag: 'redirects' }))
 }
 
 // ── BROKEN LINKS (404 detection) ───────────────────────────────────────────────
@@ -807,7 +800,8 @@ export type PublicRouteRecord = { path: string; pageType: string | null }
 export async function listBrokenLinks(): Promise<
   { success: true; rows: BrokenLinkRecord[] } | { success: false; error: string }
 > {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { data, error } = await sb
     .from('broken_links')
     .select('path,hit_count,first_seen_at,last_seen_at,is_resolved,resolved_at,suggested_redirect_to,notes')
@@ -821,7 +815,8 @@ export async function listBrokenLinks(): Promise<
 export async function listBrokenLinkHits(path: string, limit = 100): Promise<
   { success: true; rows: BrokenLinkHitRecord[] } | { success: false; error: string }
 > {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { data, error } = await sb
     .from('broken_link_hits')
     .select('id,path,ip_address,referrer,user_agent,created_at')
@@ -834,7 +829,8 @@ export async function listBrokenLinkHits(path: string, limit = 100): Promise<
 }
 
 export async function resolveBrokenLink(path: string): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('broken_links')
     .update({ is_resolved: true, resolved_at: new Date().toISOString() })
@@ -845,7 +841,8 @@ export async function resolveBrokenLink(path: string): Promise<ActionResult> {
 }
 
 export async function reopenBrokenLink(path: string): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('broken_links')
     .update({ is_resolved: false, resolved_at: null })
@@ -856,7 +853,8 @@ export async function reopenBrokenLink(path: string): Promise<ActionResult> {
 }
 
 export async function deleteBrokenLink(path: string): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb.from('broken_links').delete().eq('path', path)
 
   if (error) return { success: false, error: error.message }
@@ -864,7 +862,8 @@ export async function deleteBrokenLink(path: string): Promise<ActionResult> {
 }
 
 export async function updateBrokenLinkSuggestion(path: string, destination: string): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { error } = await sb
     .from('broken_links')
     .update({ suggested_redirect_to: destination.trim() || null })
@@ -877,7 +876,8 @@ export async function updateBrokenLinkSuggestion(path: string, destination: stri
 export async function listActivePublicRoutes(): Promise<
   { success: true; routes: PublicRouteRecord[] } | { success: false; error: string }
 > {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const { data, error } = await sb
     .from('cms_public_route_registry')
     .select('url_path,page_type')
@@ -895,7 +895,8 @@ export async function listActivePublicRoutes(): Promise<
 }
 
 export async function pruneOldBrokenLinkHits(days = 90): Promise<ActionResult> {
-  const sb = getServiceClient()
+  const sb = await getCmsAdminClient()
+  if (!sb) return adminAccessError
   const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
   const { error, count } = await sb
     .from('broken_link_hits')
@@ -906,41 +907,13 @@ export async function pruneOldBrokenLinkHits(days = 90): Promise<ActionResult> {
   return { success: true, message: `Removed ${count ?? 0} old hit record${count === 1 ? '' : 's'}.` }
 }
 export async function revalidateSiteSettings(): Promise<ActionResult> {
-  const secret = process.env.REVALIDATE_SECRET
-  const siteUrl = process.env.MAIN_SITE_URL ?? 'https://fiixup.in'
-
-  if (!secret) {
-    return { success: false, error: 'REVALIDATE_SECRET is missing in admin environment.' }
-  }
-
-  const response = await fetch(`${siteUrl}/api/revalidate?secret=${secret}&tag=site-settings`, {
-    method: 'POST',
-    cache: 'no-store',
-  })
-
-  if (!response.ok) {
-    return { success: false, error: 'Setting saved, but live site cache revalidation failed.' }
-  }
-
-  return { success: true, message: 'Live site settings cache cleared.' }
+  return revalidateMainSiteTag('site-settings')
 }
 
-
 async function revalidateMainSiteTag(tag: string): Promise<ActionResult> {
-  const secret = process.env.REVALIDATE_SECRET
-  const siteUrl = process.env.MAIN_SITE_URL ?? 'https://fiixup.in'
-
-  if (!secret) {
-    return { success: false, error: 'REVALIDATE_SECRET is missing in admin environment.' }
-  }
-
-  const response = await fetch(`${siteUrl}/api/revalidate?secret=${secret}&tag=${encodeURIComponent(tag)}`, {
-    method: 'POST',
-    cache: 'no-store',
-  })
-
-  if (!response.ok) {
-    return { success: false, error: `${tag} saved, but live site cache revalidation failed.` }
+  if (!(await isCmsAdmin())) return adminAccessError
+  if (!(await refreshPublicSite({ tag }))) {
+    return { success: false, error: 'Live site cache refresh failed.' }
   }
 
   return { success: true, message: `${tag} cache cleared.` }
@@ -988,20 +961,9 @@ const CLEARABLE_TAGS = [
 export type ClearableTag = (typeof CLEARABLE_TAGS)[number]
 
 export async function clearAllCache(): Promise<ActionResult> {
-  const secret = process.env.REVALIDATE_SECRET
-  const siteUrl = process.env.MAIN_SITE_URL ?? 'https://fiixup.in'
-
-  if (!secret) {
-    return { success: false, error: 'REVALIDATE_SECRET is missing in admin environment.' }
-  }
-
-  const response = await fetch(`${siteUrl}/api/revalidate?secret=${secret}&path=all`, {
-    method: 'POST',
-    cache: 'no-store',
-  })
-
-  if (!response.ok) {
-    return { success: false, error: 'Live site cache clear failed — check REVALIDATE_SECRET matches on both sides.' }
+  if (!(await isCmsAdmin())) return adminAccessError
+  if (!(await refreshPublicSite({ path: 'all' }))) {
+    return { success: false, error: 'Live site cache refresh failed.' }
   }
 
   return { success: true, message: 'All live site cache cleared.' }
