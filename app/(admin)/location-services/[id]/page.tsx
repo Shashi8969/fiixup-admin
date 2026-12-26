@@ -28,8 +28,9 @@ import { ImportContentModal } from '@/components/posts/editor/ImportContentModal
 import { LinkOptionsProvider } from '@/components/posts/editor/LinkOptionsContext'
 import type { Block }       from '@/components/posts/editor/types'
 import { toBlocks, stripIds } from '@/utils/posts/blockUtils'
-import { LocationVisualBuilder } from '@/components/location-services/editor/LocationVisualBuilder'
+import { LocationDraftPreviewFrame, LocationVisualBuilder } from '@/components/location-services/editor/LocationVisualBuilder'
 import { saveLocationServiceDetails } from '@/lib/locationServiceBuilderActions'
+import { readLocationLayout } from '@/lib/locationServiceBuilder'
 import {
   ArrowLeft, ExternalLink, RefreshCw, Loader2,
   Globe, BarChart2, ClipboardPaste,
@@ -89,6 +90,7 @@ export default function LSEditorPage() {
   const [blocks,   setBlocks]   = useState<Block[]>([])
   const [savingBlocks, setSavingBlocks] = useState(false)
   const [showImport, setShowImport] = useState(false)
+  const [showSeoPreview, setShowSeoPreview] = useState(false)
 
   // ── Fetch ALL ──────────────────────────────────────────────────────────────
   const fetchAll = useCallback(async () => {
@@ -704,6 +706,8 @@ export default function LSEditorPage() {
                   </p>
                 </div>
                 <div className="flex gap-2">
+                  <button type="button" aria-pressed={showSeoPreview} onClick={() => setShowSeoPreview((open) => !open)}
+                    className="admin-btn-secondary text-xs">{showSeoPreview ? 'Hide live preview' : 'Preview draft'}</button>
                   <button onClick={() => setShowImport(true)} className="admin-btn-secondary text-xs">
                     <ClipboardPaste className="w-4 h-4" /> Paste / Import Content
                   </button>
@@ -725,7 +729,7 @@ export default function LSEditorPage() {
                 />
               )}
 
-              <BlockEditor blocks={blocks} onChange={setBlocks} />
+              <BlockEditor serviceTools blocks={blocks} onChange={setBlocks} />
 
               <div className="flex justify-end">
                 <button onClick={() => saveContentBlocks(blocks)} disabled={savingBlocks} className="admin-btn-primary">
@@ -735,6 +739,10 @@ export default function LSEditorPage() {
               </div>
             </div>
           </LinkOptionsProvider>
+
+          {showSeoPreview && <LocationDraftPreviewFrame key={servicePath} path={servicePath} row={ls}
+            draft={{ layout: readLocationLayout(ls.page_layout), fields: {} }} selected="seo_content" shared={false}
+            contentBlocks={stripIds(blocks)} />}
 
           <div className="admin-card p-6 space-y-4">
             <h2 className="admin-section-title">Legacy Fields (still supported)</h2>

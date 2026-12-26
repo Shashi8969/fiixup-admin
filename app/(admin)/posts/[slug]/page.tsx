@@ -10,7 +10,7 @@ import { showToast } from '@/components/ui/Toast'
 import { savePost } from '@/lib/actions'
 import { DraftPreviewPanel } from '@/components/preview/DraftPreviewPanel'
 import type { Block, SchemaType, Tab } from '@/components/posts/editor/types'
-import { toBlocks, stripIds } from '@/utils/posts/blockUtils'
+import { storedBlocks, toBlocks, stripIds } from '@/utils/posts/blockUtils'
 import {
   ContentTab,
   PostEditorBadges,
@@ -21,6 +21,13 @@ import {
   SettingsTab,
 } from '@/components/posts/editor/PostEditorSections'
 import { publicSiteUrl } from '@/lib/public-site'
+
+function contentSnapshot(value: unknown) {
+  return JSON.stringify(storedBlocks(value), (_key, entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry
+    return Object.fromEntries(Object.keys(entry).sort().map((key) => [key, entry[key]]))
+  })
+}
 
 export default function PostEditorPage() {
   const params = useParams()
@@ -33,6 +40,10 @@ export default function PostEditorPage() {
   const [saving, setSaving] = useState(false)
   const [schemaType, setSchemaType] = useState<SchemaType>('BlogPosting')
   const [overrides, setOverrides] = useState<Record<string, string>>({})
+  const draftKey = 'fiixup-post-content:' + postSlug
+  const publishedContent = post ? contentSnapshot(post.content) : ''
+  const draftContent = contentSnapshot(blocks)
+  const contentDirty = Boolean(post && draftContent !== publishedContent)
 
   const fetchData = useCallback(async () => {
     setLoading(true)
@@ -47,8 +58,16 @@ export default function PostEditorPage() {
     }
 
     if (data) {
+      const savedBlocks = toBlocks(data.content)
+      let restored = savedBlocks
+      try {
+        const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null')
+        if (draft?.base === contentSnapshot(savedBlocks) && Array.isArray(draft.blocks)) {
+          restored = toBlocks(draft.blocks)
+        }
+      } catch { /* The editor still works without browser storage. */ }
       setPost(data)
-      setBlocks(toBlocks(data.content))
+      setBlocks(restored)
       if (data.schema_type) setSchemaType(String(data.schema_type) as SchemaType)
       if (data.schema_overrides && typeof data.schema_overrides === 'object') {
         setOverrides(data.schema_overrides as Record<string, string>)
@@ -56,11 +75,19 @@ export default function PostEditorPage() {
     }
 
     setLoading(false)
-  }, [postSlug])
+  }, [draftKey, postSlug])
 
   useEffect(() => {
     fetchData()
   }, [fetchData])
+
+  useEffect(() => {
+    if (loading || !publishedContent) return
+    try {
+      if (contentDirty) sessionStorage.setItem(draftKey, JSON.stringify({ base: publishedContent, blocks: JSON.parse(draftContent) }))
+      else sessionStorage.removeItem(draftKey)
+    } catch { /* Storage can be unavailable or full. */ }
+  }, [contentDirty, draftContent, draftKey, loading, publishedContent])
 
   if (loading) {
     return (
@@ -105,16 +132,14 @@ export default function PostEditorPage() {
 
   const saveBlocks = async (bl: Block[]) => {
     setSaving(true)
-    const result = await savePost(String(post.id), postSlug, { content: stripIds(bl) })
-    setSaving(false)
-
-    if (result.success) {
-      setBlocks(bl)
-      setPost((p) => (p ? { ...p, content: stripIds(bl) } : p))
+    const content = stripIds(bl)
+    try {
+      const result = await savePost(String(post.id), postSlug, { content })
+      if (!result.success) { showToast('error', result.error ?? 'Save failed'); return }
+      setPost((p) => (p ? { ...p, content } : p))
       showToast('success', 'Content saved')
-    } else {
-      showToast('error', result.error ?? 'Save failed')
-    }
+    } catch { showToast('error', 'Content could not be saved.') }
+    finally { setSaving(false) }
   }
 
   const saveSchema = async () => {
@@ -135,6 +160,10 @@ export default function PostEditorPage() {
       <PostEditorHeader post={post} postSlug={postSlug} liveUrl={liveUrl} onRefresh={fetchData} />
       <PostEditorBadges post={post} schemaType={schemaType} blockCount={blocks.length} onToggleFeatured={toggleFeatured} />
       <PostEditorTabs tab={tab} setTab={setTab} />
+      {contentDirty && (tab === 'Content' || tab === 'Preview') && <div className="admin-card flex flex-wrap items-center justify-between gap-2 p-3 text-sm" role="status">
+        <span>Unpublished content edits are kept in this tab.</span>
+        <button type="button" className="admin-btn-secondary" disabled={saving} onClick={() => setBlocks(toBlocks(post.content))}>Discard content edits</button>
+      </div>}
 
       {tab === 'SEO' && <SeoTab post={post} postSlug={postSlug} save={save} />}
 

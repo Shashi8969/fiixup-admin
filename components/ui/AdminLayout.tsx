@@ -18,6 +18,7 @@ import { clsx } from 'clsx'
 const NAV = [
   { href: '/',                    icon: LayoutDashboard, label: 'Dashboard'         },
     { href: '/homepage',            icon: Home,            label: 'Homepage'          },
+  { href: '/page-builder',         icon: Layers,          label: 'Page Builder'      },
   { href: '/cities',              icon: MapPin,          label: 'Cities'            },
   { href: '/areas',               icon: Building2,       label: 'Areas'             },
   { href: '/location-services',   icon: Settings,        label: 'Location Services' },

@@ -1,3 +1,5 @@
+import { EDITORIAL_ICONS, editorialYoutubeId, normalizeBreadcrumbItems, readEditorialBlocks } from "./editorial-blocks";
+
 export const LOCATION_SHARED_DESIGN = "location_services_shared_design";
 export const LOCATION_TEMPLATE_GROUP = "location_service_templates";
 
@@ -42,11 +44,12 @@ export const LOCATION_RESPONSIVE_STYLES = {
 export const LOCATION_THEMES = ["category", "blue", "red", "green", "amber", "purple", "teal", "slate"] as const;
 export const LOCATION_HERO_LAYOUTS = ["split", "reverse", "centered", "text"] as const;
 export const LOCATION_HERO_IMAGES = ["desktop", "all", "hidden"] as const;
-export const LOCATION_WIDGETS = ["text", "cards", "image", "buttons", "accordion", "checklist", "divider", "video", "html"] as const;
-export const LOCATION_ICONS = ["Clock", "Shield", "IndianRupee", "Star", "Phone", "MapPin", "CheckCircle"] as const;
+export const LOCATION_WIDGETS = ["text", "cards", "image", "buttons", "accordion", "checklist", "divider", "video", "html", "cities", "booking-form", "editorial"] as const;
+export const LOCATION_FLOATING_BUTTONS = ["call", "whatsapp", "chat"] as const;
+export const LOCATION_ICONS = EDITORIAL_ICONS;
 
 export const LOCATION_COPY_FIELDS = [
-  "eyebrow", "primaryLabel", "primaryHref", "secondaryLabel", "secondaryHref",
+  "eyebrow", "heroHeadingNote", "heroBookingTitle", "heroBookingText", "primaryLabel", "primaryHref", "secondaryLabel", "secondaryHref",
   "arrivalNote", "availabilityLabel", "arrivalLabel", "warrantyLabel",
   "pricingIntro", "pricingButton", "pricingHref", "faqIntro", "relatedButton", "nearbyCityLabel",
   "bookingHeading", "bookingBody", "bookingPrimaryLabel", "bookingPrimaryHref",
@@ -64,16 +67,20 @@ export type LocationDevice = keyof typeof LOCATION_DEVICE_GROUPS;
 export type LocationResponsiveStyle = { [K in keyof typeof LOCATION_RESPONSIVE_STYLES]?: keyof (typeof LOCATION_RESPONSIVE_STYLES)[K] };
 export type LocationStyle = { [K in StyleKey]?: keyof (typeof LOCATION_STYLES)[K] } & {
   anchor?: string;
+  backgroundColor?: string;
+  headingColor?: string;
   responsive?: Partial<Record<LocationBreakpoint, LocationResponsiveStyle>>;
 };
 export type LocationSectionId = keyof typeof LOCATION_SECTIONS;
-export type LocationItem = { title: string; body: string; href: string };
+export type LocationItem = { title: string; body: string; href: string; icon?: string };
 export type LocationSection = {
   id: string; visible: boolean; heading: string; style: LocationStyle;
-  widget?: Choice<typeof LOCATION_WIDGETS>; body?: string; items?: LocationItem[];
+  widget?: Choice<typeof LOCATION_WIDGETS>; body?: string; items?: LocationItem[]; blocks?: Record<string, unknown>[];
 };
 export type LocationDesign = {
   inherit: boolean;
+  heroPanel?: "image" | "booking";
+  floating?: Partial<Record<Choice<typeof LOCATION_FLOATING_BUTTONS>, LocationDevice>>;
   theme?: Choice<typeof LOCATION_THEMES>;
   heroLayout?: Choice<typeof LOCATION_HERO_LAYOUTS>;
   heroImage?: Choice<typeof LOCATION_HERO_IMAGES>;
@@ -152,6 +159,10 @@ function normalizeStyle(value: unknown): LocationStyle {
   }
   const anchor = textValue(style.anchor, 64);
   if (LOCATION_SLUG.test(anchor) && !anchor.startsWith("ls-section-") && anchor !== "main-content") parsed.anchor = anchor;
+  for (const key of ["backgroundColor", "headingColor"] as const) {
+    const color = textValue(style[key]);
+    if (/^#[\da-f]{6}$/i.test(color)) parsed[key] = color;
+  }
   const responsive = Object.fromEntries(LOCATION_BREAKPOINTS.flatMap((breakpoint) => {
     const raw = objectValue(objectValue(style.responsive)[breakpoint]);
     const overrides = Object.entries(LOCATION_RESPONSIVE_STYLES).flatMap(([key, options]) => {
@@ -182,8 +193,15 @@ function normalizeDesign(raw: unknown): LocationDesign {
     const devices = oneOf(rawDevices[key], Object.keys(LOCATION_DEVICE_GROUPS) as LocationDevice[]);
     if (devices) featureDevices[key] = devices;
   }
+  const floating: NonNullable<LocationDesign["floating"]> = {};
+  for (const button of LOCATION_FLOATING_BUTTONS) {
+    const choice = oneOf(objectValue(value.floating)[button], Object.keys(LOCATION_DEVICE_GROUPS) as LocationDevice[]);
+    if (choice) floating[button] = choice;
+  }
   return {
     inherit: value.inherit === true,
+    heroPanel: oneOf(value.heroPanel, ["image", "booking"]),
+    ...(Object.keys(floating).length && { floating }),
     theme: oneOf(value.theme, LOCATION_THEMES),
     heroLayout: oneOf(value.heroLayout, LOCATION_HERO_LAYOUTS),
     heroImage: oneOf(value.heroImage, LOCATION_HERO_IMAGES),
@@ -192,9 +210,7 @@ function normalizeDesign(raw: unknown): LocationDesign {
     trust: Array.isArray(value.trust) ? arrayValue(value.trust).map(objectValue).map((item) => ({
       label: textValue(item.label, 180), icon: oneOf(item.icon, LOCATION_ICONS) ?? "CheckCircle",
     })).filter((item) => item.label) : null,
-    crumbs: Array.isArray(value.crumbs) ? arrayValue(value.crumbs, 12).map(objectValue).map((item) => ({
-      name: textValue(item.name, 120), url: locationHref(item.url),
-    })).filter(({ name, url }) => name && url.startsWith("/")) : null,
+    crumbs: Array.isArray(value.crumbs) ? normalizeBreadcrumbItems(value.crumbs) : null,
     guide: Array.isArray(value.guide) ? arrayValue(value.guide).map(objectValue).map((item) => ({
       title: textValue(item.title, 220), body: textValue(item.body, 1000),
     })).filter((item) => item.title && item.body) : null,
@@ -225,8 +241,10 @@ export function readLocationLayout(value: unknown): LocationLayout {
       id, heading: textValue(row.heading, 220), visible: id === "hero" || row.visible !== false, style,
       ...(widget && {
         widget, body: textValue(row.body, widget === "html" ? 12000 : 4000),
+        ...(widget === "editorial" && { blocks: readEditorialBlocks(row.blocks) }),
         items: arrayValue(row.items).map(objectValue).map((item) => ({
           title: textValue(item.title, 220), body: textValue(item.body),
+          ...(oneOf(item.icon, LOCATION_ICONS) && { icon: oneOf(item.icon, LOCATION_ICONS) }),
           href: widget === "video" ? locationVideoId(item.href) : locationHref(item.href),
         })).filter((item) => item.title || item.body || item.href).slice(0, widget === "image" || widget === "video" ? 1 : MAX_LOCATION_ITEMS),
       }),
@@ -269,9 +287,11 @@ export function applyLocationSharedDesign(layout: LocationLayout, shared?: Locat
   return {
     design: {
       ...fallback, ...local, theme: local.theme ?? fallback.theme,
+      heroPanel: local.heroPanel,
       heroLayout: local.heroLayout ?? fallback.heroLayout, heroImage: local.heroImage ?? fallback.heroImage,
       copy: { ...fallback.copy, ...local.copy }, style: { ...fallback.style, ...local.style },
       featureDevices: { ...fallback.featureDevices, ...local.featureDevices },
+      floating: { ...fallback.floating, ...local.floating },
       trust: local.trust ?? fallback.trust, crumbs: local.crumbs ?? fallback.crumbs,
       guide: local.guide ?? fallback.guide, guideDetails: local.guideDetails ?? fallback.guideDetails,
     },
@@ -287,17 +307,7 @@ export function applyLocationSharedDesign(layout: LocationLayout, shared?: Locat
 }
 
 export function locationVideoId(value: unknown) {
-  const input = textValue(value, 1000);
-  if (/^[\w-]{11}$/.test(input)) return input;
-  try {
-    const url = new URL(input);
-    if (url.protocol !== "https:" || url.username || url.password) return "";
-    const id = url.hostname === "youtu.be" ? url.pathname.slice(1)
-      : ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname) ? url.searchParams.get("v") : null;
-    return id && /^[\w-]{11}$/.test(id) ? id : "";
-  } catch {
-    return "";
-  }
+  return editorialYoutubeId(value);
 }
 
 export function locationTokens(value: string, tokens: { service: string; location: string; city: string }) {

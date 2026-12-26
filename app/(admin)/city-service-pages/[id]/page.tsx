@@ -528,7 +528,7 @@ export default function CspEditorPage() {
                 />
               )}
 
-              <BlockEditor blocks={blocks} onChange={setBlocks} />
+              <BlockEditor serviceTools blocks={blocks} onChange={setBlocks} />
 
               <div className="flex justify-end">
                 <button onClick={() => saveContentBlocks(blocks)} disabled={savingBlocks} className="admin-btn-primary">

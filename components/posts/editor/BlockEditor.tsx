@@ -1,26 +1,38 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import {
   AlertTriangle, BarChart3, CheckSquare, ChevronDown, ChevronUp, Code2,
-  FileText, Footprints, GripVertical, HelpCircle, Image as ImageIcon,
+  Copy, FileText, Footprints, HelpCircle, Image as ImageIcon, LibraryBig, ListTree,
   LayoutGrid, Link2, List, Megaphone, Minus, Plus, Quote, Table,
-  Trash2, Type,
+  Trash2, Type, Video, PhoneCall, Route, Square,
 } from 'lucide-react'
 import type { Block } from '@/components/posts/editor/types'
 import { defaultBlock, uid } from '@/utils/posts/blockUtils'
 import { RichTextField } from '@/components/posts/editor/RichTextField'
 import { MediaLibraryPickerModal, type PickedMedia } from '@/components/media/MediaLibraryPickerModal'
+import { EDITORIAL_ICONS, editorialHeadingLevel, editorialRecord, editorialYoutubeId } from '@/lib/editorial-blocks'
+import { TableBlockEditor } from './TableBlockEditor'
+import { BreadcrumbFields } from './BreadcrumbFields'
+import { ButtonGroupFields } from './ButtonGroupFields'
+import { EditorialLibrary } from './EditorialLibrary'
 
 const BLOCK_TYPES = [
   { type: 'heading',      icon: Type,          label: 'Heading',      color: 'text-purple-400' },
+  { type: 'table_of_contents', icon: ListTree,  label: 'Table of contents', color: 'text-teal-400' },
+  { type: 'button_group', icon: Link2,          label: 'Button group', color: 'text-blue-400' },
   { type: 'paragraph',    icon: FileText,       label: 'Paragraph',    color: 'text-blue-400'   },
   { type: 'list',         icon: List,           label: 'List',         color: 'text-green-400'  },
   { type: 'table',        icon: Table,          label: 'Table',        color: 'text-cyan-400'   },
   { type: 'tip',          icon: CheckSquare,    label: 'Tip',          color: 'text-amber-400'  },
   { type: 'warning',      icon: AlertTriangle,  label: 'Warning',      color: 'text-red-400'    },
   { type: 'image',        icon: ImageIcon,      label: 'Image',        color: 'text-pink-400'   },
+  { type: 'video',        icon: Video,          label: 'YouTube video', color: 'text-red-400'  },
+  { type: 'box',          icon: Square,         label: 'Content box',   color: 'text-blue-400' },
+  { type: 'feature_grid', icon: LayoutGrid,     label: 'Icon cards',    color: 'text-cyan-400' },
+  { type: 'booking_form', icon: PhoneCall,      label: 'Booking form',  color: 'text-green-400' },
+  { type: 'breadcrumb_trail', icon: Route,      label: 'Breadcrumbs',   color: 'text-amber-400' },
   { type: 'quote',        icon: Quote,          label: 'Quote',        color: 'text-indigo-400' },
   { type: 'code',         icon: Code2,          label: 'Code',         color: 'text-green-300'  },
   { type: 'divider',      icon: Minus,          label: 'Divider',      color: 'text-gray-400'   },
@@ -33,16 +45,22 @@ const BLOCK_TYPES = [
   { type: 'comparison',   icon: Table,          label: 'Comparison',   color: 'text-rose-400'   },
 ] as const
 
-export function BlockEditor({ blocks, onChange }: { blocks: Block[]; onChange: (b: Block[]) => void }) {
+export function BlockEditor({ blocks, onChange, serviceTools = false, maxBlocks = Infinity }: {
+  blocks: Block[]; onChange: (b: Block[]) => void; serviceTools?: boolean; maxBlocks?: number;
+}) {
   const [showPicker, setShowPicker] = useState<number | null>(null)
+  const [libraryTarget, setLibraryTarget] = useState<{ blockId?: string }>()
+  const libraryTop = useRef<HTMLDivElement>(null)
+  const remaining = Math.max(0, maxBlocks - blocks.length)
 
-  const addBlock = (type: string, afterIndex: number) => {
-    const nb = { ...defaultBlock(type), _id: uid() } as Block
+  function insert(newBlocks: Block[], afterIndex: number) {
+    if (newBlocks.length > remaining) return
     const next = [...blocks]
-    next.splice(afterIndex + 1, 0, nb)
+    next.splice(afterIndex + 1, 0, ...newBlocks)
     onChange(next)
     setShowPicker(null)
   }
+  const addBlock = (type: string, afterIndex: number) => insert([{ ...defaultBlock(type), _id: uid() } as Block], afterIndex)
   const updateBlock = (i: number, b: Block) => { const n = [...blocks]; n[i] = b; onChange(n) }
   const removeBlock = (i: number) => onChange(blocks.filter((_, idx) => idx !== i))
   const moveBlock   = (i: number, dir: -1|1) => {
@@ -53,7 +71,21 @@ export function BlockEditor({ blocks, onChange }: { blocks: Block[]; onChange: (
 
   return (
     <div className="space-y-2">
-      <AddBlockRow onAdd={(t) => addBlock(t, -1)} open={showPicker === -1} onToggle={() => setShowPicker(showPicker === -1 ? null : -1)} />
+      <div ref={libraryTop} className="flex scroll-mt-20 flex-wrap gap-2">
+        <button type="button" className="admin-btn-secondary" aria-expanded={Boolean(libraryTarget)}
+          onClick={() => setLibraryTarget(libraryTarget ? undefined : {})}><LibraryBig size={14} /> Block library</button>
+        {serviceTools && <button type="button" className="admin-btn-secondary" disabled={remaining < 8}
+          onClick={() => insert(serviceGuideStarter(), blocks.length - 1)}>
+          <Plus size={14} /> Add service guide starter
+        </button>}
+      </div>
+      {libraryTarget && <EditorialLibrary
+        selection={libraryTarget.blockId ? blocks.filter(({ _id }) => _id === libraryTarget.blockId) : blocks}
+        serviceTools={serviceTools} available={remaining}
+        onInsert={(entries) => { insert(entries, blocks.length - 1); setLibraryTarget(undefined) }}
+        onClose={() => setLibraryTarget(undefined)} />}
+      {remaining > 0 && <AddBlockRow serviceTools={serviceTools} onAdd={(t) => addBlock(t, -1)} open={showPicker === -1} onToggle={() => setShowPicker(showPicker === -1 ? null : -1)} />}
+      {!remaining && <p className="text-xs text-slate-400">This section has reached its block limit.</p>}
       {blocks.length === 0 && (
         <div className="admin-card p-10 text-center text-[#6b7280] text-sm">
           No blocks yet. Click <strong>+ Add Block</strong> above to start writing.
@@ -61,33 +93,60 @@ export function BlockEditor({ blocks, onChange }: { blocks: Block[]; onChange: (
       )}
       {blocks.map((block, i) => (
         <div key={block._id}>
-          <BlockCard block={block} index={i} total={blocks.length}
+          <BlockCard block={block} index={i} total={blocks.length} minimumHeadingLevel={serviceTools ? 3 : 2}
             onUpdate={(b) => updateBlock(i, b)}
+            onDuplicate={remaining ? () => insert([{ ...block, _id: uid() }], i) : undefined}
+            onSaveTemplate={() => {
+              setLibraryTarget({ blockId: block._id })
+              libraryTop.current?.scrollIntoView({ block: 'start' })
+            }}
             onRemove={() => removeBlock(i)}
             onMove={(dir) => moveBlock(i, dir)} />
-          <AddBlockRow onAdd={(t) => addBlock(t, i)} open={showPicker === i} onToggle={() => setShowPicker(showPicker === i ? null : i)} />
+          {remaining > 0 && <AddBlockRow serviceTools={serviceTools} onAdd={(t) => addBlock(t, i)} open={showPicker === i} onToggle={() => setShowPicker(showPicker === i ? null : i)} />}
         </div>
       ))}
     </div>
   )
 }
 
-function AddBlockRow({ onAdd, open, onToggle }: { onAdd: (t: string) => void; open: boolean; onToggle: () => void }) {
+function serviceGuideStarter(): Block[] {
+  return [
+    { type: 'heading', level: 3, eyebrow: 'Service overview', content: 'What this service includes' },
+    { type: 'feature_grid', columns: 3, theme: 'blue', items: [{ icon: 'Wrench', title: 'Service features', content: '' }] },
+    { type: 'heading', level: 3, content: 'How it works' },
+    { type: 'steps', items: [{ title: 'Share the issue', description: '' }, { title: 'Inspection and service', description: '' }] },
+    { type: 'box', theme: 'amber', icon: 'AlertTriangle', title: 'When to seek help', content: '' },
+    { type: 'table', caption: 'Troubleshooting guide', headers: ['Symptom / reading', 'What it may mean', 'Recommended action'],
+      rows: [['', '', '']], design: { theme: 'slate', striped: true } },
+    { type: 'heading', level: 3, content: 'Frequently asked questions' },
+    { type: 'faq', items: [] },
+  ].map((entry) => ({ ...entry, _id: uid() }))
+}
+
+function AddBlockRow({ onAdd, open, onToggle, serviceTools }: {
+  onAdd: (t: string) => void; open: boolean; onToggle: () => void; serviceTools: boolean;
+}) {
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const options = BLOCK_TYPES.filter(({ type, label }) => (serviceTools || type !== 'booking_form' && type !== 'breadcrumb_trail')
+    && (label.toLowerCase().includes(query) || type.replaceAll('_', ' ').includes(query)))
   return (
     <div className="relative">
       <div className="flex items-center gap-2 py-1">
-        <button onClick={onToggle}
+        <button type="button" aria-expanded={open} onClick={() => { if (!open) setSearch(''); onToggle() }}
           className="flex items-center gap-1 text-xs text-[#6b7280] hover:text-blue-400 transition-colors px-2 py-1 rounded-lg hover:bg-[#2a2d3e]">
           <Plus className="w-3.5 h-3.5" /> Add Block
         </button>
         <div className="flex-1 h-px bg-[#2a2d3e]" />
       </div>
       {open && (
-        <div className="absolute top-8 left-0 z-20 bg-[#1a1d27] border border-[#2a2d3e] rounded-2xl shadow-xl p-3 w-72">
-          <p className="text-xs text-[#6b7280] font-semibold uppercase tracking-wider mb-2 px-1">Choose block type</p>
+        <div className="absolute top-8 left-0 z-20 w-72 max-w-full rounded-2xl border border-[#2a2d3e] bg-[#1a1d27] p-3 shadow-xl">
+          <input className="admin-input mb-2" type="search" aria-label="Search block types" placeholder="Search blocks…" value={search}
+            onChange={(event) => setSearch(event.target.value)} />
+          {!options.length && <p className="text-xs text-slate-400">No matching blocks.</p>}
           <div className="grid grid-cols-2 gap-1">
-            {BLOCK_TYPES.map(({ type, icon: Icon, label, color }) => (
-              <button key={type} onClick={() => onAdd(type)}
+            {options.map(({ type, icon: Icon, label, color }) => (
+              <button type="button" key={type} onClick={() => onAdd(type)}
                 className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-[#2a2d3e] text-left transition-colors">
                 <Icon className={clsx('w-4 h-4 shrink-0', color)} />
                 <span className="text-xs text-[#e2e8f0]">{label}</span>
@@ -100,54 +159,71 @@ function AddBlockRow({ onAdd, open, onToggle }: { onAdd: (t: string) => void; op
   )
 }
 
-function BlockCard({ block, index, total, onUpdate, onRemove, onMove }: {
+function BlockCard({ block, index, total, minimumHeadingLevel, onUpdate, onRemove, onMove, onDuplicate, onSaveTemplate }: {
   block: Block; index: number; total: number
+  minimumHeadingLevel: number
   onUpdate: (b: Block) => void; onRemove: () => void; onMove: (dir: -1|1) => void
+  onDuplicate?: () => void; onSaveTemplate: () => void
 }) {
   const meta = BLOCK_TYPES.find(b => b.type === block.type)
   const Icon = meta?.icon ?? FileText
   return (
     <div className="admin-card border border-[#2a2d3e] hover:border-[#3a3d4e] transition-colors">
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-[#2a2d3e] bg-[#1a1d27] rounded-t-xl">
-        <GripVertical className="w-4 h-4 text-[#6b7280] shrink-0" />
         <Icon className={clsx('w-4 h-4 shrink-0', meta?.color ?? 'text-gray-400')} />
         <span className="text-xs font-semibold text-[#9ca3af] uppercase tracking-wider flex-1">
           {meta?.label ?? block.type}
         </span>
         <div className="flex items-center gap-1">
-          <button onClick={() => onMove(-1)} disabled={index === 0}
+          <button type="button" aria-label="Move block up" onClick={() => onMove(-1)} disabled={index === 0}
             className="p-1 rounded hover:bg-[#2a2d3e] text-[#6b7280] hover:text-white disabled:opacity-30 transition-colors">
             <ChevronUp className="w-3.5 h-3.5" />
           </button>
-          <button onClick={() => onMove(1)} disabled={index === total - 1}
+          <button type="button" aria-label="Move block down" onClick={() => onMove(1)} disabled={index === total - 1}
             className="p-1 rounded hover:bg-[#2a2d3e] text-[#6b7280] hover:text-white disabled:opacity-30 transition-colors">
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
-          <button onClick={onRemove}
+          <button type="button" aria-label="Duplicate block" title="Duplicate block" disabled={!onDuplicate} onClick={onDuplicate}
+            className="rounded p-1 text-slate-400 hover:bg-[#2a2d3e] hover:text-white disabled:opacity-30"><Copy size={14} /></button>
+          <button type="button" aria-label="Save block as a template" title="Save block as a template" onClick={onSaveTemplate}
+            className="rounded p-1 text-slate-400 hover:bg-[#2a2d3e] hover:text-white"><LibraryBig size={14} /></button>
+          <button type="button" aria-label="Remove block" onClick={onRemove}
             className="p-1 rounded hover:bg-red-500/10 text-[#6b7280] hover:text-red-400 transition-colors ml-1">
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
       <div className="p-4">
-        <BlockFields block={block} onUpdate={onUpdate} />
+        <BlockFields block={block} onUpdate={onUpdate} minimumHeadingLevel={minimumHeadingLevel} />
       </div>
     </div>
   )
 }
 
-function BlockFields({ block, onUpdate }: { block: Block; onUpdate: (b: Block) => void }) {
+function BlockFields({ block, onUpdate, minimumHeadingLevel }: { block: Block; onUpdate: (b: Block) => void; minimumHeadingLevel: number }) {
   const set = (k: string, v: unknown) => onUpdate({ ...block, [k]: v })
   const [showMediaPicker, setShowMediaPicker] = useState(false)
 
   switch (block.type) {
+    case 'table_of_contents':
+      return <div className="space-y-2">
+        <PlainField label="Contents label" value={block.label} onChange={(value) => set('label', value)} />
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={block.mainOnly === true}
+          onChange={(event) => set('mainOnly', event.target.checked)} />Show main headings only</label>
+        <p className="text-xs text-slate-400">Links update automatically from the Heading blocks in this section.</p>
+      </div>
+    case 'button_group':
+      return <ButtonGroupFields block={block} onUpdate={onUpdate} />
     case 'heading':
       return (
         <div className="space-y-3">
-          <select value={String(block.level ?? 2)} onChange={(e) => set('level', +e.target.value)} className="admin-input w-24 text-sm">
-            {[1,2,3,4,5,6].map(n => <option key={n} value={n}>H{n}</option>)}
+          <select aria-label="Heading level" value={String(editorialHeadingLevel(block.level, minimumHeadingLevel))} onChange={(e) => set('level', +e.target.value)} className="admin-input w-24 text-sm">
+            {[2,3,4,5,6].filter((level) => level >= minimumHeadingLevel).map(n => <option key={n} value={n}>H{n}</option>)}
           </select>
-          <input className="admin-input w-full" value={String(block.content ?? '')} onChange={(e) => set('content', e.target.value)} placeholder="Heading text…" />
+          <PlainField label="Text above heading" value={block.eyebrow} onChange={(value) => set('eyebrow', value)} />
+          <PlainField label="Heading" value={block.content} onChange={(value) => set('content', value)} />
+          <PlainField label="Text below heading" value={block.supportingText} onChange={(value) => set('supportingText', value)} multiline />
+          <IconPicker value={block.icon} onChange={(value) => set('icon', value)} />
         </div>
       )
     case 'paragraph':
@@ -163,7 +239,28 @@ function BlockFields({ block, onUpdate }: { block: Block; onUpdate: (b: Block) =
         </div>
       )
     case 'table':
-      return <TableEditor block={block} onUpdate={onUpdate} />
+    case 'comparison':
+      return <TableBlockEditor block={block} onUpdate={onUpdate} />
+    case 'video':
+      return <div className="space-y-2">
+        <PlainField label="YouTube link or video ID" value={block.url} onChange={(value) => set('url', value)} />
+        <PlainField label="Video title" value={block.title} onChange={(value) => set('title', value)} />
+        <PlainField label="Caption" value={block.caption} onChange={(value) => set('caption', value)} />
+        {block.url && !editorialYoutubeId(block.url) ? <p role="status" className="text-xs text-amber-300">Enter a valid YouTube video, Shorts or share link.</p> : null}
+      </div>
+    case 'box':
+      return <BoxFields value={block} onChange={onUpdate} />
+    case 'feature_grid':
+      return <FeatureGrid block={block} onUpdate={onUpdate} />
+    case 'booking_form':
+      return <div className="space-y-2">
+        <PlainField label="Form heading" value={block.title} onChange={(value) => set('title', value)} />
+        <PlainField label="Form description" value={block.content} onChange={(value) => set('content', value)} multiline />
+        <p className="text-xs text-slate-400">Uses Fiixup’s published booking cities and existing enquiry form.</p>
+      </div>
+    case 'breadcrumb_trail':
+      return <BreadcrumbFields items={(Array.isArray(block.items) ? block.items : []).map(editorialRecord)
+        .map((item) => ({ name: String(item.name ?? ''), url: String(item.url ?? '') }))} onChange={(value) => set('items', value)} />
     case 'tip':
     case 'warning':
       return (
@@ -270,8 +367,6 @@ function BlockFields({ block, onUpdate }: { block: Block; onUpdate: (b: Block) =
           </div>
         </div>
       )
-    case 'comparison':
-      return <ComparisonEditor block={block} onUpdate={onUpdate} />
     default:
       return <p className="text-xs text-[#6b7280] italic">Unknown block type: <code className="text-blue-400">{block.type}</code></p>
   }
@@ -331,84 +426,66 @@ function StepsEditor({ items, onChange }: { items: { title: string; description:
   )
 }
 
-function TableEditor({ block, onUpdate }: { block: Block; onUpdate: (b: Block) => void }) {
-  const headers = Array.isArray(block.headers) ? block.headers.map(String) : ['Column 1']
-  const rows    = Array.isArray(block.rows)    ? (block.rows as unknown[][]).map(r => Array.isArray(r) ? r.map(String) : []) : [['']]
-  const setH = (h: string[]) => onUpdate({ ...block, headers: h })
-  const setR = (r: string[][]) => onUpdate({ ...block, rows: r })
-  const updH = (i: number, v: string) => { const h = [...headers]; h[i] = v; setH(h) }
-  const addCol = () => { setH([...headers, `Col ${headers.length+1}`]); setR(rows.map(r => [...r, ''])) }
-  const remCol = (i: number) => { setH(headers.filter((_,ci) => ci !== i)); setR(rows.map(r => r.filter((_,ci) => ci !== i))) }
-  const updC = (ri: number, ci: number, v: string) => { const r = rows.map(row => [...row]); r[ri][ci] = v; setR(r) }
-  const addRow = () => setR([...rows, Array(headers.length).fill('')])
-  const remRow = (i: number) => setR(rows.filter((_,ri) => ri !== i))
-  return (
-    <div className="space-y-3 overflow-x-auto">
-      <div className="flex gap-2 items-center">
-        <button onClick={addCol} className="text-xs text-blue-400 flex items-center gap-1"><Plus className="w-3 h-3"/>Col</button>
-        <button onClick={addRow} className="text-xs text-blue-400 flex items-center gap-1"><Plus className="w-3 h-3"/>Row</button>
-        <input className="admin-input text-xs flex-1 max-w-xs" value={String(block.caption ?? '')} onChange={(e) => onUpdate({...block, caption: e.target.value})} placeholder="Caption (optional)" />
-      </div>
-      <table className="text-xs border-collapse">
-        <thead><tr>
-          {headers.map((h, i) => (
-            <th key={i} className="border border-[#2a2d3e] p-1">
-              <div className="flex gap-1">
-                <input className="admin-input text-xs w-24 font-semibold" value={h} onChange={(e) => updH(i, e.target.value)} />
-                <button onClick={() => remCol(i)} className="text-[#6b7280] hover:text-red-400"><Trash2 className="w-3 h-3"/></button>
-              </div>
-            </th>
-          ))}
-          <th className="border border-[#2a2d3e] p-1 w-8"/>
-        </tr></thead>
-        <tbody>{rows.map((row, ri) => (
-          <tr key={ri}>{row.map((cell, ci) => (
-            <td key={ci} className="border border-[#2a2d3e] p-1">
-              <input className="admin-input text-xs w-24" value={cell} onChange={(e) => updC(ri, ci, e.target.value)} />
-            </td>
-          ))}
-          <td className="border border-[#2a2d3e] p-1">
-            <button onClick={() => remRow(ri)} className="text-[#6b7280] hover:text-red-400"><Trash2 className="w-3 h-3"/></button>
-          </td>
-          </tr>
-        ))}</tbody>
-      </table>
-    </div>
-  )
+function PlainField({ label, value, onChange, multiline = false }: {
+  label: string; value: unknown; onChange: (value: string) => void; multiline?: boolean;
+}) {
+  return <label className="block text-xs">{label}
+    {multiline ? <textarea className="admin-textarea mt-1 w-full" rows={3} value={String(value ?? '')}
+      onChange={(event) => onChange(event.target.value)} />
+      : <input className="admin-input mt-1 w-full" value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} />}
+  </label>
 }
 
-function ComparisonEditor({ block, onUpdate }: { block: Block; onUpdate: (b: Block) => void }) {
-  const headers = Array.isArray(block.headers) ? block.headers.map(String) : []
-  const rows    = Array.isArray(block.rows) ? block.rows as { label: string; values: string[] }[] : []
-  const set = (k: string, v: unknown) => onUpdate({ ...block, [k]: v })
-  const updH = (i: number, v: string) => { const h = [...headers]; h[i] = v; set('headers', h) }
-  const updV = (ri: number, vi: number, v: string) => {
-    const r = rows.map(row => ({ ...row, values: [...(row.values ?? [])] }))
-    r[ri].values[vi] = v; set('rows', r)
-  }
-  const updLabel = (ri: number, v: string) => { const r = rows.map(row => ({...row})); r[ri].label = v; set('rows', r) }
-  const remRow = (i: number) => set('rows', rows.filter((_, ri) => ri !== i))
-  return (
-    <div className="space-y-3 overflow-x-auto">
-      <div className="flex gap-2 flex-wrap items-center">
-        <p className="text-xs text-[#6b7280] font-semibold">Headers:</p>
-        {headers.map((h, i) => (
-          <input key={i} className="admin-input text-xs w-28" value={h} onChange={(e) => updH(i, e.target.value)} />
-        ))}
-        <button onClick={() => set('headers', [...headers, `Option ${headers.length+1}`])} className="text-xs text-blue-400 flex items-center gap-1"><Plus className="w-3 h-3"/>Header</button>
-      </div>
-      <div className="space-y-2">
-        {rows.map((row, ri) => (
-          <div key={ri} className="flex gap-2 items-center">
-            <input className="admin-input text-xs w-32 shrink-0" value={row.label} onChange={(e) => updLabel(ri, e.target.value)} placeholder="Feature" />
-            {(row.values ?? []).map((v, vi) => (
-              <input key={vi} className="admin-input text-xs w-24" value={v} onChange={(e) => updV(ri, vi, e.target.value)} placeholder="✓ / ✗ / text" />
-            ))}
-            <button onClick={() => remRow(ri)} className="text-[#6b7280] hover:text-red-400 shrink-0"><Trash2 className="w-3.5 h-3.5"/></button>
-          </div>
-        ))}
-        <button onClick={() => set('rows', [...rows, { label: 'Feature', values: Array(headers.length).fill('') }])} className="text-xs text-blue-400 flex items-center gap-1"><Plus className="w-3 h-3"/>Add row</button>
-      </div>
+function IconPicker({ value, onChange }: { value: unknown; onChange: (name: string) => void }) {
+  return <label className="block text-xs">Icon
+    <select className="admin-input mt-1" value={String(value ?? '')} onChange={(event) => onChange(event.target.value)}>
+      <option value="">None</option>
+      {EDITORIAL_ICONS.map((icon) => <option key={icon} value={icon}>{icon.replace(/([a-z])([A-Z])/g, '$1 $2')}</option>)}
+    </select>
+  </label>
+}
+
+function ThemePicker({ value, onChange }: { value: unknown; onChange: (name: string) => void }) {
+  return <label className="block text-xs">Box color
+    <select className="admin-input mt-1" value={String(value ?? '')} onChange={(event) => onChange(event.target.value)}>
+      <option value="">Use default</option>
+      {['blue', 'green', 'amber', 'slate'].map((theme) => <option key={theme} value={theme}>{theme[0].toUpperCase() + theme.slice(1)}</option>)}
+    </select>
+  </label>
+}
+
+function BoxFields<T extends Record<string, unknown>>({ value, onChange }: { value: T; onChange: (input: T) => void }) {
+  return <div className="space-y-2">
+    <PlainField label="Title" value={value.title} onChange={(title) => onChange({ ...value, title })} />
+    <PlainField label="Text" value={value.content} onChange={(content) => onChange({ ...value, content })} multiline />
+    <div className="grid grid-cols-2 gap-2">
+      <IconPicker value={value.icon} onChange={(icon) => onChange({ ...value, icon })} />
+      <ThemePicker value={value.theme} onChange={(theme) => onChange({ ...value, theme })} />
     </div>
-  )
+  </div>
+}
+
+function FeatureGrid({ block, onUpdate }: { block: Block; onUpdate: (value: Block) => void }) {
+  const cards = (Array.isArray(block.items) ? block.items : []).map(editorialRecord)
+  return <div className="space-y-3">
+    <div className="grid grid-cols-2 gap-2">
+      <label className="text-xs">Desktop columns
+        <select className="admin-input mt-1" value={Number(block.columns) === 2 ? 2 : 3}
+          onChange={(event) => onUpdate({ ...block, columns: Number(event.target.value) })}>
+          <option value={2}>2</option><option value={3}>3</option>
+        </select>
+      </label>
+      <ThemePicker value={block.theme} onChange={(theme) => onUpdate({ ...block, theme })} />
+    </div>
+    {cards.map((card, index) => <div key={index} className="space-y-2 rounded-md border border-slate-700 p-3">
+      <BoxFields value={card} onChange={(next) => onUpdate({ ...block, items: cards.map((item, position) => position === index ? next : item) })} />
+      <button type="button" className="admin-btn-secondary" onClick={() => onUpdate({ ...block, items: cards.filter((_, position) => position !== index) })}>
+        <Trash2 size={14} /> Remove card
+      </button>
+    </div>)}
+    <button type="button" className="admin-btn-secondary" disabled={cards.length >= 24}
+      onClick={() => onUpdate({ ...block, items: [...cards, { title: '', content: '', icon: 'CheckCircle' }] })}>
+      <Plus size={14} /> Add card
+    </button>
+  </div>
 }

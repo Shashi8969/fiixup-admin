@@ -5,11 +5,14 @@ import { getBrowserClient } from '@/lib/supabase'
 import { showToast } from '@/components/ui/Toast'
 import { revalidateSeoPages } from '@/lib/actions'
 import { HomepageTestimonialPicker } from '@/components/location-services/editor/LocationServiceContentPickers'
+import Link from 'next/link'
+import { HOME_COPY, HOME_SECTIONS, LEGACY_HOME_COPY, homeBookingHref, homeCopy, readHomepageSections, refreshHomeSeoDescription } from '@/lib/homepage-sections'
 import type { ElementType, ReactNode } from 'react'
 import {
   Database,
   FileText,
   Image as ImageIcon,
+  ListChecks,
   Loader2,
   MapPin,
   Phone,
@@ -17,6 +20,7 @@ import {
   RefreshCw,
   Save,
   Settings,
+  ShieldCheck,
   Star,
   Trash2,
 } from 'lucide-react'
@@ -26,24 +30,19 @@ type Stat = { value: string; label: string }
 
 type HomePageData = {
   hero: {
-    badgeText: string
     heading: string
     subheading: string
     features: string[]
-    avatars: string[]
-    reviewText: string
     primaryCtaLabel: string
     primaryCtaHref: string
     secondaryCtaLabel: string
     imageUrl: string
     imageAlt: string
+    useGalleryPhoto: boolean
     formTitle: string
     formSubtitle: string
-    cityOptions: string[]
     successTitle: string
     successText: string
-    experienceValue: string
-    experienceLabel: string
   }
   services: {
     heading: string
@@ -61,7 +60,6 @@ type HomePageData = {
     imageTitle: string
     highlights: Pair[]
     stats: Stat[]
-    howItWorksHeading: string
   }
   cityCoverage: {
     heading: string
@@ -79,14 +77,8 @@ type HomePageData = {
   contact: {
     heading: string
     subtext: string
-    formTitle: string
-    formSubtitle: string
-    successText: string
-    errorText: string
-    cities: string[]
-    trustBadges: string[]
   }
-}
+} & ReturnType<typeof readHomepageSections>
 
 type SeoForm = {
   meta_title: string
@@ -123,30 +115,21 @@ type DbStats = {
 }
 
 const DEFAULT_HOME_DATA: HomePageData = {
+  ...HOME_SECTIONS,
   hero: {
-    badgeText: 'Bengaluru · 24/7 Doorstep Auto Service',
-    heading: '24/7 Car & Bike Service at Your Doorstep',
-    subheading: 'Book in seconds and get trusted car and bike repair, battery support, puncture repair and roadside assistance at your home, office or breakdown location.',
-    features: [
-      'Certified car and bike mechanics',
-      'Transparent pricing before work starts',
-      '30-day warranty on repairs',
-      'Roadside assistance and doorstep support',
-    ],
-    avatars: ['RK', 'AM', 'SR', 'NV'],
-    reviewText: 'Vehicle owners trust Fiixup for quick doorstep repair and roadside help',
-    primaryCtaLabel: 'Book Service Now',
-    primaryCtaHref: '/contact#contact-form',
+    heading: HOME_COPY.heroHeading,
+    subheading: HOME_COPY.heroText,
+    features: [...HOME_COPY.heroFeatures],
+    primaryCtaLabel: 'Request a mechanic',
+    primaryCtaHref: '#hero-booking',
     secondaryCtaLabel: 'Call Now',
     imageUrl: '/assets/Car_mechanic_700x1049.webp',
     imageAlt: 'Certified Fiixup mechanic providing doorstep car repair',
-    formTitle: 'Book in 30 seconds. Mechanic at your doorstep in 30 minutes.',
-    formSubtitle: 'Tell us your issue — our nearby mechanic team will contact you shortly',
-    cityOptions: ['Bengaluru', 'Chennai', 'Hyderabad', 'Mumbai'],
+    useGalleryPhoto: true,
+    formTitle: HOME_COPY.formTitle,
+    formSubtitle: HOME_COPY.formSubtitle,
     successTitle: 'Request Sent!',
     successText: 'Our team will call you shortly.',
-    experienceValue: '20+',
-    experienceLabel: 'Years Experience',
   },
   services: {
     heading: 'Professional Vehicle Services',
@@ -156,9 +139,9 @@ const DEFAULT_HOME_DATA: HomePageData = {
     maxItems: 8,
   },
   about: {
-    title: 'Why Vehicle Owners Choose Fiixup',
-    description1: 'Fiixup brings trusted car and bike repair support directly to your location, reducing garage visits and helping customers get fast help during breakdowns.',
-    description2: 'Our team focuses on transparent pricing, trained technicians, genuine process, warranty-backed work and reliable support for everyday riders and drivers.',
+    title: HOME_COPY.aboutHeading,
+    description1: HOME_COPY.aboutIntro,
+    description2: HOME_COPY.aboutDetails,
     imageUrl: 'https://vpnztzzsyzgesnpihxsu.supabase.co/storage/v1/object/public/images/general/about-us-fiixup-1779454912831.webp',
     imageAlt: 'Fiixup doorstep mechanic repairing a vehicle',
     imageTitle: 'About Fiixup doorstep car and bike service',
@@ -167,18 +150,12 @@ const DEFAULT_HOME_DATA: HomePageData = {
       { heading: 'Transparent Pricing', text: 'Customers get clear pricing before work starts.' },
       { heading: 'Warranty Support', text: 'Selected repairs are covered with Fiixup warranty support.' },
     ],
-    stats: [
-      { value: '10,000+', label: 'Vehicles Serviced' },
-      { value: '4.9/5', label: 'Average Rating' },
-      { value: '30-Day', label: 'Warranty Support' },
-      { value: '24/7', label: 'Booking Support' },
-    ],
-    howItWorksHeading: 'How Fiixup Works',
+    stats: [],
   },
   cityCoverage: {
-    heading: 'Doorstep Car & Bike Mechanic Services Across Major Indian Cities',
-    subtext: 'Book nearby car and bike mechanics for emergency breakdown help, battery replacement, puncture repair, oil change and roadside assistance.',
-    expansionText: 'Expanding soon to more Indian cities',
+    heading: HOME_COPY.coverageHeading,
+    subtext: HOME_COPY.coverageText,
+    expansionText: HOME_COPY.coverageNote,
   },
   testimonials: {
     selectedReviewIds: [],
@@ -189,25 +166,14 @@ const DEFAULT_HOME_DATA: HomePageData = {
     ctaLabel: 'View All Articles',
   },
   contact: {
-    heading: 'Book a Nearby Car or Bike Mechanic at Your Location',
-    subtext: 'Need help with a dead battery, puncture, engine issue, oil change, brake problem or vehicle not starting? Fiixup provides doorstep car and bike repair support at your location.',
-    formTitle: 'Request Doorstep Repair or Vehicle Service',
-    formSubtitle: 'Share your vehicle issue and our nearby mechanic team will contact you shortly.',
-    successText: '✅ Booking request received successfully. Our team will contact you shortly.',
-    errorText: '❌ Unable to send your request right now. Please call us directly.',
-    cities: ['Bengaluru', 'Chennai', 'Hyderabad', 'Mumbai'],
-    trustBadges: [
-      '✅ Technician arrives quickly',
-      '✅ Upfront pricing — no hidden charges',
-      '✅ 30-day warranty on selected repairs',
-      '✅ Certified & background-verified technicians',
-    ],
+    heading: HOME_COPY.contactHeading,
+    subtext: HOME_COPY.contactText,
   },
 }
 
 const DEFAULT_SEO: SeoForm = {
-  meta_title: 'Fiixup — 24/7 Doorstep Car & Bike Repair in India',
-  meta_description: 'Book trusted doorstep car and bike repair, battery support, puncture repair and roadside assistance with Fiixup.',
+  meta_title: HOME_COPY.seoTitle,
+  meta_description: HOME_COPY.seoDescription,
   meta_keywords: 'doorstep car repair, bike repair at home, mobile mechanic, roadside assistance, Fiixup',
   canonical_url: 'https://fiixup.in/',
   og_image_url: 'https://fiixup.in/assets/og-image.webp',
@@ -272,27 +238,25 @@ function mergeHomeData(value: unknown): HomePageData {
   const testimonials = objectValue(pd.testimonials)
   const blog = objectValue(pd.blog)
   const contact = objectValue(pd.contact)
+  const features = stringArray(hero.features, DEFAULT_HOME_DATA.hero.features)
+  const legacyFeatures = features[0] === 'Certified car and bike mechanics' && features[1] === 'Transparent pricing before work starts'
 
   return {
+    ...readHomepageSections(pd, about.howItWorksHeading),
     hero: {
-      badgeText: stringValue(hero.badgeText, DEFAULT_HOME_DATA.hero.badgeText),
-      heading: stringValue(hero.heading, DEFAULT_HOME_DATA.hero.heading),
-      subheading: stringValue(hero.subheading, DEFAULT_HOME_DATA.hero.subheading),
-      features: stringArray(hero.features, DEFAULT_HOME_DATA.hero.features),
-      avatars: stringArray(hero.avatars, DEFAULT_HOME_DATA.hero.avatars),
-      reviewText: stringValue(hero.reviewText, DEFAULT_HOME_DATA.hero.reviewText),
+      heading: homeCopy(hero.heading, HOME_COPY.heroHeading, LEGACY_HOME_COPY.heroHeading),
+      subheading: homeCopy(hero.subheading, HOME_COPY.heroText, LEGACY_HOME_COPY.heroText),
+      features: legacyFeatures ? DEFAULT_HOME_DATA.hero.features : features,
       primaryCtaLabel: stringValue(hero.primaryCtaLabel, DEFAULT_HOME_DATA.hero.primaryCtaLabel),
-      primaryCtaHref: stringValue(hero.primaryCtaHref, DEFAULT_HOME_DATA.hero.primaryCtaHref),
+      primaryCtaHref: homeBookingHref(hero.primaryCtaHref),
       secondaryCtaLabel: stringValue(hero.secondaryCtaLabel, DEFAULT_HOME_DATA.hero.secondaryCtaLabel),
       imageUrl: stringValue(hero.imageUrl, DEFAULT_HOME_DATA.hero.imageUrl),
       imageAlt: stringValue(hero.imageAlt, DEFAULT_HOME_DATA.hero.imageAlt),
-      formTitle: stringValue(hero.formTitle, DEFAULT_HOME_DATA.hero.formTitle),
-      formSubtitle: stringValue(hero.formSubtitle, DEFAULT_HOME_DATA.hero.formSubtitle),
-      cityOptions: stringArray(hero.cityOptions, DEFAULT_HOME_DATA.hero.cityOptions),
+      useGalleryPhoto: hero.useGalleryPhoto !== false,
+      formTitle: homeCopy(hero.formTitle, HOME_COPY.formTitle, LEGACY_HOME_COPY.formTitle),
+      formSubtitle: homeCopy(hero.formSubtitle, HOME_COPY.formSubtitle, LEGACY_HOME_COPY.formSubtitle),
       successTitle: stringValue(hero.successTitle, DEFAULT_HOME_DATA.hero.successTitle),
       successText: stringValue(hero.successText, DEFAULT_HOME_DATA.hero.successText),
-      experienceValue: stringValue(hero.experienceValue, DEFAULT_HOME_DATA.hero.experienceValue),
-      experienceLabel: stringValue(hero.experienceLabel, DEFAULT_HOME_DATA.hero.experienceLabel),
     },
     services: {
       heading: stringValue(services.heading, DEFAULT_HOME_DATA.services.heading),
@@ -302,20 +266,19 @@ function mergeHomeData(value: unknown): HomePageData {
       maxItems: numberValue(services.maxItems, DEFAULT_HOME_DATA.services.maxItems),
     },
     about: {
-      title: stringValue(about.title, DEFAULT_HOME_DATA.about.title),
-      description1: stringValue(about.description1, DEFAULT_HOME_DATA.about.description1),
-      description2: stringValue(about.description2, DEFAULT_HOME_DATA.about.description2),
+      title: homeCopy(about.title, HOME_COPY.aboutHeading, LEGACY_HOME_COPY.aboutHeading),
+      description1: homeCopy(about.description1, HOME_COPY.aboutIntro, LEGACY_HOME_COPY.aboutIntro),
+      description2: homeCopy(about.description2, HOME_COPY.aboutDetails, LEGACY_HOME_COPY.aboutDetails),
       imageUrl: stringValue(about.imageUrl, DEFAULT_HOME_DATA.about.imageUrl),
       imageAlt: stringValue(about.imageAlt, DEFAULT_HOME_DATA.about.imageAlt),
       imageTitle: stringValue(about.imageTitle, DEFAULT_HOME_DATA.about.imageTitle),
       highlights: pairArray(about.highlights, DEFAULT_HOME_DATA.about.highlights),
       stats: statArray(about.stats, DEFAULT_HOME_DATA.about.stats),
-      howItWorksHeading: stringValue(about.howItWorksHeading, DEFAULT_HOME_DATA.about.howItWorksHeading),
     },
     cityCoverage: {
-      heading: stringValue(cityCoverage.heading, DEFAULT_HOME_DATA.cityCoverage.heading),
-      subtext: stringValue(cityCoverage.subtext, DEFAULT_HOME_DATA.cityCoverage.subtext),
-      expansionText: stringValue(cityCoverage.expansionText, DEFAULT_HOME_DATA.cityCoverage.expansionText),
+      heading: homeCopy(cityCoverage.heading, HOME_COPY.coverageHeading, LEGACY_HOME_COPY.coverageHeading),
+      subtext: homeCopy(cityCoverage.subtext, HOME_COPY.coverageText, LEGACY_HOME_COPY.coverageText),
+      expansionText: homeCopy(cityCoverage.expansionText, HOME_COPY.coverageNote, LEGACY_HOME_COPY.coverageNote),
     },
     testimonials: {
       selectedReviewIds: stringArray(testimonials.selectedReviewIds, []),
@@ -326,14 +289,8 @@ function mergeHomeData(value: unknown): HomePageData {
       ctaLabel: stringValue(blog.ctaLabel, DEFAULT_HOME_DATA.blog.ctaLabel),
     },
     contact: {
-      heading: stringValue(contact.heading, DEFAULT_HOME_DATA.contact.heading),
-      subtext: stringValue(contact.subtext, DEFAULT_HOME_DATA.contact.subtext),
-      formTitle: stringValue(contact.formTitle, DEFAULT_HOME_DATA.contact.formTitle),
-      formSubtitle: stringValue(contact.formSubtitle, DEFAULT_HOME_DATA.contact.formSubtitle),
-      successText: stringValue(contact.successText, DEFAULT_HOME_DATA.contact.successText),
-      errorText: stringValue(contact.errorText, DEFAULT_HOME_DATA.contact.errorText),
-      cities: stringArray(contact.cities, DEFAULT_HOME_DATA.contact.cities),
-      trustBadges: stringArray(contact.trustBadges, DEFAULT_HOME_DATA.contact.trustBadges),
+      heading: homeCopy(contact.heading, HOME_COPY.contactHeading, LEGACY_HOME_COPY.contactHeading),
+      subtext: homeCopy(contact.subtext, HOME_COPY.contactText, LEGACY_HOME_COPY.contactText),
     },
   }
 }
@@ -375,20 +332,7 @@ function TextArea({ label, value, onChange, rows = 3, help }: { label: string; v
   )
 }
 
-function ArrayEditor({ label, values, onChange, placeholder, help }: { label: string; values: string[]; onChange: (values: string[]) => void; placeholder?: string; help?: string }) {
-  const text = values.join('\n')
-  return (
-    <TextArea
-      label={label}
-      value={text}
-      onChange={(next) => onChange(next.split('\n').map((item) => item.trim()).filter(Boolean))}
-      rows={5}
-      help={help || placeholder || 'One item per line.'}
-    />
-  )
-}
-
-function PairEditor({ label, rows, onChange, help }: { label: string; rows: Pair[]; onChange: (rows: Pair[]) => void; help?: string }) {
+function PairEditor({ label, rows, onChange, maxRows }: { label: string; rows: Pair[]; onChange: (rows: Pair[]) => void; maxRows?: number }) {
   const update = (index: number, patch: Partial<Pair>) =>
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
   const remove = (index: number) => onChange(rows.filter((_, i) => i !== index))
@@ -397,32 +341,34 @@ function PairEditor({ label, rows, onChange, help }: { label: string; rows: Pair
   return (
     <div className="md:col-span-2 space-y-2">
       <span className="admin-label">{label}</span>
-      {help && <p className="text-xs text-[#6b7280] leading-relaxed">{help}</p>}
       <div className="space-y-2">
         {rows.map((row, index) => (
           <div key={index} className="flex gap-2 items-start rounded-xl border border-[#2a2d3e] bg-[#11131c] p-3">
             <div className="flex-1 grid gap-2">
               <input
+                aria-label={`${label} ${index + 1} heading`}
                 value={row.heading}
                 onChange={(event) => update(index, { heading: event.target.value })}
                 placeholder="Heading"
                 className="admin-input"
               />
-              <input
+              <textarea
+                aria-label={`${label} ${index + 1} description`}
                 value={row.text}
                 onChange={(event) => update(index, { text: event.target.value })}
                 placeholder="Description"
-                className="admin-input"
+                rows={2}
+                className="admin-input resize-y"
               />
             </div>
-            <button type="button" onClick={() => remove(index)} className="admin-btn-danger flex-shrink-0 mt-1">
+            <button type="button" aria-label={`Remove ${label.toLowerCase()} ${index + 1}`} onClick={() => remove(index)} className="admin-btn-danger flex-shrink-0 mt-1">
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
         ))}
         {rows.length === 0 && <p className="text-sm text-[#6b7280] italic">No rows yet.</p>}
       </div>
-      <button type="button" onClick={add} className="admin-btn-secondary">
+      <button type="button" onClick={add} disabled={maxRows !== undefined && rows.length >= maxRows} className="admin-btn-secondary">
         <Plus className="w-3.5 h-3.5" /> Add Row
       </button>
     </div>
@@ -499,11 +445,18 @@ export default function HomepageEditorPage() {
   const sb = getBrowserClient()
   const [seo, setSeo] = useState<SeoForm>(DEFAULT_SEO)
   const [homeData, setHomeData] = useState<HomePageData>(DEFAULT_HOME_DATA)
+  const [savedPageData, setSavedPageData] = useState<Record<string, unknown>>({})
   const [dbStats, setDbStats] = useState<DbStats>(EMPTY_STATS)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
-  const previewJson = useMemo(() => safeJson(homeData), [homeData])
+  const pageData = useMemo(() => {
+    const preserved = { ...savedPageData }
+    for (const [key, section] of Object.entries(homeData)) {
+      preserved[key] = { ...objectValue(savedPageData[key]), ...section }
+    }
+    return preserved
+  }, [homeData, savedPageData])
 
   const fetchHomepage = useCallback(async () => {
     setLoading(true)
@@ -529,8 +482,8 @@ export default function HomepageEditorPage() {
 
     const row = (homeResult.data ?? null) as unknown as HomepageRow | null
     setSeo({
-      meta_title: stringValue(row?.meta_title, DEFAULT_SEO.meta_title),
-      meta_description: stringValue(row?.meta_description, DEFAULT_SEO.meta_description),
+      meta_title: homeCopy(row?.meta_title, HOME_COPY.seoTitle, LEGACY_HOME_COPY.seoTitle),
+      meta_description: refreshHomeSeoDescription(row?.meta_description),
       meta_keywords: stringValue(row?.meta_keywords, DEFAULT_SEO.meta_keywords),
       canonical_url: stringValue(row?.canonical_url, DEFAULT_SEO.canonical_url),
       og_image_url: stringValue(row?.og_image_url, DEFAULT_SEO.og_image_url),
@@ -538,6 +491,7 @@ export default function HomepageEditorPage() {
       is_active: row?.is_active !== false,
       is_indexed: row?.is_indexed !== false,
     })
+    setSavedPageData(objectValue(row?.page_data))
     setHomeData(mergeHomeData(row?.page_data))
     setDbStats({
       serviceCategories: serviceResult.count ?? 0,
@@ -558,6 +512,10 @@ export default function HomepageEditorPage() {
   const updateTestimonialIds = (ids: string[]) => setHomeData((current) => ({ ...current, testimonials: { selectedReviewIds: ids } }))
   const updateBlog = (next: Partial<HomePageData['blog']>) => setHomeData((current) => ({ ...current, blog: { ...current.blog, ...next } }))
   const updateContact = (next: Partial<HomePageData['contact']>) => setHomeData((current) => ({ ...current, contact: { ...current.contact, ...next } }))
+  const updateContent = (section: 'trust' | 'bookingGuide' | 'faq', patch: Partial<HomePageData[typeof section]>) =>
+    setHomeData((current) => ({ ...current, [section]: { ...current[section], ...patch } }))
+  const updateBrands = (patch: Partial<HomePageData['brands']>) =>
+    setHomeData((current) => ({ ...current, brands: { ...current.brands, ...patch } }))
 
   const saveHomepage = async () => {
     const schemaJson = parseJsonObject(seo.schema_json)
@@ -576,7 +534,7 @@ export default function HomepageEditorPage() {
       canonical_url: seo.canonical_url.trim() || 'https://fiixup.in/',
       og_image_url: seo.og_image_url.trim() || null,
       schema_json: schemaJson,
-      page_data: homeData,
+      page_data: pageData,
       is_active: seo.is_active,
       is_indexed: seo.is_indexed,
       updated_at: new Date().toISOString(),
@@ -612,10 +570,11 @@ export default function HomepageEditorPage() {
 <Database className="w-6 h-6 text-blue-400" />            Full Homepage Editor
           </h1>
           <p className="text-sm text-[#6b7280] mt-1">
-            Full control for seo_pages homepage content. Service cards, city cards, blog posts and reviews still come from their master DB tables.
+            Edit homepage copy and booking settings. Use Page Builder to reorder or hide sections.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href="/page-builder" className="admin-btn-secondary">Open Page Builder</Link>
           <button type="button" onClick={fetchHomepage} className="admin-btn-secondary">
             <RefreshCw className="w-4 h-4" /> Refresh
           </button>
@@ -648,24 +607,27 @@ export default function HomepageEditorPage() {
         </div>
       </SectionCard>
 
-      <SectionCard title="Hero Section" description="Controls heading, form title/subtitle, CTA, image, trust points and success message used in the top hero." icon={Star}>
+      <SectionCard title="Hero and booking form" description="The homepage uses one booking form in the hero. Its city list comes from Cities." icon={Star}>
         <div className="grid md:grid-cols-2 gap-3">
-          <Field label="Badge Text" value={homeData.hero.badgeText} onChange={(value) => updateHero({ badgeText: value })} />
           <Field label="Heading / H1" value={homeData.hero.heading} onChange={(value) => updateHero({ heading: value })} />
           <div className="md:col-span-2"><TextArea label="Subheading" value={homeData.hero.subheading} onChange={(value) => updateHero({ subheading: value })} rows={3} /></div>
-          <ArrayEditor label="Hero Feature Points" values={homeData.hero.features} onChange={(values) => updateHero({ features: values })} />
-          <ArrayEditor label="Avatar Initials" values={homeData.hero.avatars} onChange={(values) => updateHero({ avatars: values })} help="Small customer initials shown near star rating. One per line." />
-          <div className="md:col-span-2"><TextArea label="Review Text" value={homeData.hero.reviewText} onChange={(value) => updateHero({ reviewText: value })} rows={2} /></div>
+          {[0, 1].map((index) => <Field key={index} label={`Hero feature ${index + 1}`} value={homeData.hero.features[index] ?? ''}
+            onChange={(value) => {
+              const features = [...homeData.hero.features]
+              features[index] = value
+              updateHero({ features })
+            }} />)}
           <Field label="Primary CTA Label" value={homeData.hero.primaryCtaLabel} onChange={(value) => updateHero({ primaryCtaLabel: value })} />
-          <Field label="Primary CTA URL" value={homeData.hero.primaryCtaHref} onChange={(value) => updateHero({ primaryCtaHref: value })} />
+          <Field label="Primary CTA URL" value={homeData.hero.primaryCtaHref} onChange={(value) => updateHero({ primaryCtaHref: value })} help="Use #hero-booking to jump to the form, or enter an internal page path." />
           <Field label="Secondary CTA Label" value={homeData.hero.secondaryCtaLabel} onChange={(value) => updateHero({ secondaryCtaLabel: value })} />
+          <label className="flex items-center gap-2 text-sm text-[#cbd5e1]">
+            <input type="checkbox" checked={homeData.hero.useGalleryPhoto} onChange={(event) => updateHero({ useGalleryPhoto: event.target.checked })} />
+            Use the latest service gallery photo in the hero
+          </label>
           <Field label="Hero Image URL" value={homeData.hero.imageUrl} onChange={(value) => updateHero({ imageUrl: value })} />
           <Field label="Hero Image Alt" value={homeData.hero.imageAlt} onChange={(value) => updateHero({ imageAlt: value })} />
-          <Field label="Experience Value" value={homeData.hero.experienceValue} onChange={(value) => updateHero({ experienceValue: value })} />
-          <Field label="Experience Label" value={homeData.hero.experienceLabel} onChange={(value) => updateHero({ experienceLabel: value })} />
           <Field label="Hero Form Title" value={homeData.hero.formTitle} onChange={(value) => updateHero({ formTitle: value })} />
           <Field label="Hero Form Subtitle" value={homeData.hero.formSubtitle} onChange={(value) => updateHero({ formSubtitle: value })} />
-          <ArrayEditor label="Hero City Dropdown Options" values={homeData.hero.cityOptions} onChange={(values) => updateHero({ cityOptions: values })} />
           <Field label="Success Title" value={homeData.hero.successTitle} onChange={(value) => updateHero({ successTitle: value })} />
           <div className="md:col-span-2"><TextArea label="Success Text" value={homeData.hero.successText} onChange={(value) => updateHero({ successText: value })} rows={2} /></div>
         </div>
@@ -681,7 +643,7 @@ export default function HomepageEditorPage() {
         </div>
       </SectionCard>
 
-      <SectionCard title="About Section" description="Controls about heading, paragraphs, image, highlights, stats and how-it-works heading." icon={ImageIcon}>
+      <SectionCard title="About Fiixup" description="Edit the company introduction, service approach, photo and verified figures." icon={ImageIcon}>
         <div className="grid md:grid-cols-2 gap-3">
           <Field label="Title" value={homeData.about.title} onChange={(value) => updateAbout({ title: value })} />
           <Field label="Image URL" value={homeData.about.imageUrl} onChange={(value) => updateAbout({ imageUrl: value })} />
@@ -691,17 +653,42 @@ export default function HomepageEditorPage() {
           <div className="md:col-span-2"><TextArea label="Description 2" value={homeData.about.description2} onChange={(value) => updateAbout({ description2: value })} rows={4} /></div>
           <PairEditor label="Highlights" rows={homeData.about.highlights} onChange={(rows) => updateAbout({ highlights: rows })} />
           <StatEditor label="Stats" rows={homeData.about.stats} onChange={(rows) => updateAbout({ stats: rows })} />
-          <div className="md:col-span-2"><Field label="How It Works Heading" value={homeData.about.howItWorksHeading} onChange={(value) => updateAbout({ howItWorksHeading: value })} /></div>
         </div>
       </SectionCard>
 
-      <SectionCard title="City Coverage Section" description="Controls text only. City cards are auto-fetched from active city_hub seo_pages, so update city pages to control cards." icon={MapPin}>
+      <SectionCard title="City and neighbourhood coverage" description="Homepage cards come from published city hubs. Update service areas in Cities and Areas." icon={MapPin}>
         <div className="grid md:grid-cols-2 gap-3">
           <Field label="Heading" value={homeData.cityCoverage.heading} onChange={(value) => updateCoverage({ heading: value })} />
-          <Field label="Expansion Text" value={homeData.cityCoverage.expansionText} onChange={(value) => updateCoverage({ expansionText: value })} />
+          <Field label="Coverage note" value={homeData.cityCoverage.expansionText} onChange={(value) => updateCoverage({ expansionText: value })} />
           <div className="md:col-span-2"><TextArea label="Subtext" value={homeData.cityCoverage.subtext} onChange={(value) => updateCoverage({ subtext: value })} rows={4} /></div>
         </div>
       </SectionCard>
+
+      <SectionCard title="Vehicle brands" description="Published brand pages supply the names, logos and destinations." icon={Database}>
+        <div className="grid md:grid-cols-2 gap-3">
+          <Field label="Heading" value={homeData.brands.heading} onChange={(value) => updateBrands({ heading: value })} />
+          <label className="flex items-center gap-2 text-sm text-[#cbd5e1]">
+            <input type="checkbox" checked={homeData.brands.linkBrands} onChange={(event) => updateBrands({ linkBrands: event.target.checked })} />
+            Link logos and names to their brand pages
+          </label>
+          <div className="md:col-span-2"><TextArea label="Introduction" value={homeData.brands.text} onChange={(value) => updateBrands({ text: value })} /></div>
+          <Link href="/brands" className="admin-btn-secondary w-fit">Manage brand pages</Link>
+        </div>
+      </SectionCard>
+
+      {([
+        { key: 'trust', title: 'Trust strip', description: 'Set the short promises shown below the hero.', itemLabel: 'Trust points', icon: ShieldCheck },
+        { key: 'bookingGuide', title: 'How booking works', description: 'Explain the request, confirmation and repair steps in order.', itemLabel: 'Booking steps', icon: ListChecks },
+        { key: 'faq', title: 'Booking FAQs', description: 'Answer common questions people have before they send a request.', itemLabel: 'Questions and answers', icon: FileText },
+      ] as const).map(({ key, title, description, itemLabel, icon }) => (
+        <SectionCard key={key} title={title} description={description} icon={icon}>
+          <div className="grid md:grid-cols-2 gap-3">
+            <Field label="Heading" value={homeData[key].heading} onChange={(value) => updateContent(key, { heading: value })} />
+            <TextArea label="Introduction" value={homeData[key].text} onChange={(value) => updateContent(key, { text: value })} rows={2} />
+            <PairEditor label={itemLabel} rows={homeData[key].items} onChange={(items) => updateContent(key, { items })} maxRows={8} />
+          </div>
+        </SectionCard>
+      ))}
 
       <SectionCard title="Testimonials" description="Pick exactly which review_sources entries appear on the homepage, instead of an automatic, uncurated selection." icon={Star}>
         <HomepageTestimonialPicker
@@ -718,21 +705,15 @@ export default function HomepageEditorPage() {
         </div>
       </SectionCard>
 
-      <SectionCard title="Contact Section" description="Controls bottom contact heading, form title/subtitle, cities and trust badges. Phone/email come from Site Settings." icon={Phone}>
+      <SectionCard title="Contact and urgent support" description="Edit the contact section copy. Phone, WhatsApp and email are managed in Site Settings." icon={Phone}>
         <div className="grid md:grid-cols-2 gap-3">
           <Field label="Heading" value={homeData.contact.heading} onChange={(value) => updateContact({ heading: value })} />
-          <Field label="Form Title" value={homeData.contact.formTitle} onChange={(value) => updateContact({ formTitle: value })} />
           <div className="md:col-span-2"><TextArea label="Subtext" value={homeData.contact.subtext} onChange={(value) => updateContact({ subtext: value })} rows={4} /></div>
-          <div className="md:col-span-2"><TextArea label="Form Subtitle" value={homeData.contact.formSubtitle} onChange={(value) => updateContact({ formSubtitle: value })} rows={2} /></div>
-          <TextArea label="Success Text" value={homeData.contact.successText} onChange={(value) => updateContact({ successText: value })} rows={3} />
-          <TextArea label="Error Text" value={homeData.contact.errorText} onChange={(value) => updateContact({ errorText: value })} rows={3} />
-          <ArrayEditor label="Contact Cities" values={homeData.contact.cities} onChange={(values) => updateContact({ cities: values })} />
-          <ArrayEditor label="Trust Badges" values={homeData.contact.trustBadges} onChange={(values) => updateContact({ trustBadges: values })} />
         </div>
       </SectionCard>
 
       <SectionCard title="Generated page_data Preview" description="Read-only preview of the JSON that will be saved to seo_pages.page_data." icon={FileText}>
-        <textarea value={previewJson} readOnly rows={18} className="admin-input font-mono text-xs resize-y" />
+        <textarea value={safeJson(pageData)} readOnly rows={18} className="admin-input font-mono text-xs resize-y" />
       </SectionCard>
     </div>
   )

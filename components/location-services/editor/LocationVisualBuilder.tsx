@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, Copy, GripVertical, Loader2, Monitor, Plus, Redo2, 
 import { BrandImageButton, EditInput } from '@/components/brand-pages/BrandPageBuilder'
 import { toImageMeta } from '@/components/media/types'
 import {
-  LOCATION_BREAKPOINTS, LOCATION_DEVICE_GROUPS, LOCATION_FEATURES, LOCATION_HERO_LAYOUTS, LOCATION_ICONS, LOCATION_LIST_KEYS, LOCATION_SECTIONS,
+  LOCATION_BREAKPOINTS, LOCATION_DEVICE_GROUPS, LOCATION_FEATURES, LOCATION_FLOATING_BUTTONS, LOCATION_HERO_LAYOUTS, LOCATION_ICONS, LOCATION_LIST_KEYS, LOCATION_SECTIONS,
   LOCATION_RESPONSIVE_STYLES, LOCATION_STYLES, LOCATION_THEMES, MAX_LOCATION_ROWS, MAX_LOCATION_ITEMS,
   locationDeviceSelection, newLocationSection, normalizeLocationPatch, objectValue, rawLocationLayout, readLocationLayout, writeLocationLayout,
   type LocationBreakpoint, type LocationDesign, type LocationDevice, type LocationLayout, type LocationSection,
@@ -14,6 +14,10 @@ import {
 import { publishLocationDesign, publishSharedLocationDesign } from '@/lib/locationServiceBuilderActions'
 import { publicSiteUrl } from '@/lib/public-site'
 import { LocationTemplateLibrary } from './LocationTemplateLibrary'
+import { BlockEditor } from '@/components/posts/editor/BlockEditor'
+import { BreadcrumbFields } from '@/components/posts/editor/BreadcrumbFields'
+import { LinkOptionsProvider } from '@/components/posts/editor/LinkOptionsContext'
+import { editableBlocks } from '@/utils/posts/blockUtils'
 
 type Draft = { layout: LocationLayout; fields: Record<string, unknown> }
 type History = { past: Draft[]; current: Draft; future: Draft[] }
@@ -26,7 +30,9 @@ type Props = {
 
 const COPY: Record<string, Partial<Record<keyof LocationDesign['copy'], string>>> = {
   hero: {
-    eyebrow: 'Hero eyebrow', primaryLabel: 'Primary button label', primaryHref: 'Primary button destination', secondaryLabel: 'Call button label',
+    eyebrow: 'Text above the hero heading', heroHeadingNote: 'Text below the hero heading',
+    heroBookingTitle: 'Hero booking form heading', heroBookingText: 'Hero booking form description',
+    primaryLabel: 'Primary button label', primaryHref: 'Primary button destination', secondaryLabel: 'Call button label',
     secondaryHref: 'Call button destination', availabilityLabel: 'Availability caption', arrivalLabel: 'Arrival caption', warrantyLabel: 'Warranty caption', arrivalNote: 'Arrival note',
   },
   pricing: { pricingIntro: 'Pricing introduction', pricingButton: 'Quote button label', pricingHref: 'Quote button destination' },
@@ -79,6 +85,8 @@ const GRID_SECTIONS = new Set(['about', 'why_choose', 'how_it_works', 'testimoni
 const WIDGET_LABELS: Record<NonNullable<LocationSection['widget']>, string> = {
   text: 'Text', cards: 'Cards', image: 'Image', buttons: 'Buttons', accordion: 'Accordion',
   checklist: 'Checklist', divider: 'Divider', video: 'YouTube video', html: 'Custom HTML',
+  cities: 'City coverage', 'booking-form': 'Booking form',
+  editorial: 'Rich content blocks',
 }
 const SCREEN_LABELS = { phone: 'Phone', tablet: 'Tablet', desktop: 'Desktop' }
 const PREVIEW_WIDTH = { phone: 390, tablet: 820, desktop: 1280 }
@@ -136,6 +144,21 @@ function choices(values: readonly string[]) {
   return Object.fromEntries(values.map((value) => [value, value[0].toUpperCase() + value.slice(1)]))
 }
 
+function SectionColor({ label, value, fallback, onChange }: {
+  label: string; value: string; fallback: string; onChange: (value: string) => void
+}) {
+  return <div className="flex items-end gap-2">
+    <input type="color" aria-label={`Choose ${label.toLowerCase()}`}
+      className="h-10 w-11 shrink-0 cursor-pointer rounded border border-slate-700 bg-slate-900 p-1"
+      value={/^#[\da-f]{6}$/i.test(value) ? value : fallback} onChange={(event) => onChange(event.target.value)} />
+    <div className="min-w-0 flex-1">
+      <EditInput label={`${label} (hex)`} value={value} maxLength={7} onChange={onChange} />
+    </div>
+    <button type="button" disabled={!value} className="admin-btn-secondary disabled:opacity-40"
+      aria-label={`Reset ${label.toLowerCase()}`} onClick={() => onChange('')}>Reset</button>
+  </div>
+}
+
 function Toggle({ value, onChange, children }: { value: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
   return <label className="flex items-center gap-2 text-sm text-slate-200"><input type="checkbox" checked={value} onChange={(event) => onChange(event.target.checked)} />{children}</label>
 }
@@ -161,7 +184,7 @@ function Repeater({ label, value, keys, onChange, limit = MAX_LOCATION_ITEMS }: 
       {keys.map((key) => {
         const update = (entry: string) => onChange(items.map((value, position) => position === index ? { ...value, [key]: entry } : value))
         return key === 'icon'
-          ? <Choice key={key} label="Icon" value={item.icon || 'CheckCircle'} options={choices(LOCATION_ICONS)} onChange={update} />
+          ? <Choice key={key} label="Icon" value={item.icon || ''} empty="Default" options={choices(LOCATION_ICONS)} onChange={update} />
           : <EditInput key={key} label={fieldNames[key] || key} value={String(item[key] ?? '')} maxLength={3000} multiline={['a', 'desc', 'body', 'description', 'text'].includes(key)} onChange={update} />
       })}
       <div className="flex gap-2">
@@ -173,7 +196,9 @@ function Repeater({ label, value, keys, onChange, limit = MAX_LOCATION_ITEMS }: 
   </div>
 }
 
-function Preview({ path, draft, row, selected, shared }: { path: string; draft: Draft; row: Props['row']; selected: string; shared: boolean }) {
+export function LocationDraftPreviewFrame({ path, draft, row, selected, shared, contentBlocks }: {
+  path: string; draft: Draft; row: Props['row']; selected: string; shared: boolean; contentBlocks?: Record<string, unknown>[];
+}) {
   const base = process.env.NODE_ENV === 'development' && !process.env.NEXT_PUBLIC_FIIXUP_SITE_URL ? 'http://localhost:3000' : publicSiteUrl()
   const url = new URL('/admin-preview/location-service' + path, base)
   const origin = url.origin
@@ -207,9 +232,9 @@ function Preview({ path, draft, row, selected, shared }: { path: string; draft: 
 
   useEffect(() => {
     payload.current = { type: 'fiixup-location-edit', path, section: selected, layout: writeLocationLayout(draft.layout),
-      fields: shared ? {} : { ...normalizeLocationPatch(row), ...draft.fields }, sharedPreview: shared }
+      fields: shared ? {} : { ...normalizeLocationPatch(row), ...draft.fields }, sharedPreview: shared, contentBlocks }
     frame.current?.contentWindow?.postMessage(payload.current, origin)
-  }, [draft, origin, path, row, selected, shared])
+  }, [contentBlocks, draft, origin, path, row, selected, shared])
 
   return <aside className="admin-card min-w-0 overflow-hidden xl:sticky xl:top-3" aria-label="Draft preview">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 p-3">
@@ -337,7 +362,7 @@ export function LocationVisualBuilder({ row, path, shared = false, onSaved, open
   function applyTemplate(template: LocationLayout) {
     const current = new Map(layout.rows.filter((section) => !section.widget).map((section) => [section.id, section]))
     updateLayout({
-      design: { ...layout.design, theme: template.design.theme, heroLayout: template.design.heroLayout, heroImage: template.design.heroImage,
+      design: { ...layout.design, theme: template.design.theme, heroLayout: template.design.heroLayout, heroImage: template.design.heroImage, heroPanel: template.design.heroPanel,
         style: template.design.style, featureDevices: template.design.featureDevices, inherit: false },
       rows: template.rows.map((section) => ({
         ...section,
@@ -346,6 +371,18 @@ export function LocationVisualBuilder({ row, path, shared = false, onSaved, open
       })),
     })
     setSelected('hero')
+  }
+
+  function insertTemplateSections(template: LocationLayout) {
+    const rows = template.rows.filter((section) => section.widget)
+    if (!rows.length || layout.rows.length + rows.length > MAX_LOCATION_ROWS) return false
+    const inserted = rows.map((section) => ({
+      ...section, id: 'custom-' + crypto.randomUUID(), style: { ...section.style, anchor: undefined },
+    }))
+    updateLayout({ ...layout, rows: [...layout.rows.slice(0, index + 1), ...inserted, ...layout.rows.slice(index + 1)] })
+    setSelected(inserted[0].id)
+    setPanel('content')
+    return true
   }
 
   const features = LOCATION_FEATURES.filter((key) => item.id === 'hero' ? !key.startsWith('pricing') && !key.startsWith('booking')
@@ -417,13 +454,32 @@ export function LocationVisualBuilder({ row, path, shared = false, onSaved, open
             {!shared && <Link href="/location-services/shared-design" target="_blank" rel="noreferrer" className="text-sm text-blue-300 underline">Edit the shared design</Link>}
             <Choice label="Page theme" value={layout.design.theme ?? ''} options={choices(LOCATION_THEMES)} empty="Use default" onChange={(value) => updateDesign({ theme: (value || undefined) as LocationDesign['theme'] })} />
             <Choice label="Hero layout" value={layout.design.heroLayout ?? ''} options={choices(LOCATION_HERO_LAYOUTS)} empty="Use default" onChange={(value) => updateDesign({ heroLayout: (value || undefined) as LocationDesign['heroLayout'] })} />
-            <Choice label="Hero image visibility" value={layout.design.heroImage ?? ''} options={{ desktop: 'Tablet and desktop', all: 'All devices', hidden: 'Hidden' }} empty="Use default" onChange={(value) => updateDesign({ heroImage: (value || undefined) as LocationDesign['heroImage'] })} />
+            {!shared && <Choice label="Hero side panel" value={layout.design.heroPanel ?? 'image'}
+              options={{ image: 'Service image', booking: 'Booking form' }}
+              onChange={(value) => updateDesign({ heroPanel: value as LocationDesign['heroPanel'] })} />}
+            {layout.design.heroPanel !== 'booking' && <Choice label="Hero image visibility" value={layout.design.heroImage ?? ''} options={{ desktop: 'Tablet and desktop', all: 'All devices', hidden: 'Hidden' }} empty="Use default" onChange={(value) => updateDesign({ heroImage: (value || undefined) as LocationDesign['heroImage'] })} />}
             <div className="flex flex-wrap gap-2">
               <button type="button" className="admin-btn-secondary" onClick={() => applyPreset(true)}>Compact preset</button>
               <button type="button" className="admin-btn-secondary" onClick={() => applyPreset(false)}>Editorial preset</button>
             </div>
             {!shared && <>
-              <LocationTemplateLibrary layout={layout} onApply={applyTemplate} />
+              <fieldset className="space-y-2 border-t border-slate-700 pt-3">
+                <legend className="text-sm font-semibold">Breadcrumb trail</legend>
+                <Toggle value={layout.design.crumbs === null} onChange={(useDefault) => updateDesign({
+                  crumbs: useDefault ? null : [{ name: 'Home', url: '/' }, { name: String(row.service_name ?? ''), url: '' }],
+                })}>Use generated breadcrumbs</Toggle>
+                {layout.design.crumbs !== null && <LinkOptionsProvider>
+                  <BreadcrumbFields items={layout.design.crumbs} onChange={(crumbs) => updateDesign({ crumbs })} />
+                </LinkOptionsProvider>}
+              </fieldset>
+              <fieldset className="space-y-2 border-t border-slate-700 pt-3">
+                <legend className="text-sm font-semibold">Floating buttons</legend>
+                {LOCATION_FLOATING_BUTTONS.map((button) => <Choice key={button}
+                  label={{ call: 'Call', whatsapp: 'WhatsApp', chat: 'Milo chat' }[button]}
+                  value={layout.design.floating?.[button] ?? ''} options={LOCATION_STYLES.device} empty="Use site settings"
+                  onChange={(value) => updateDesign({ floating: { ...layout.design.floating, [button]: (value || undefined) as LocationDevice | undefined } })} />)}
+              </fieldset>
+              <LocationTemplateLibrary layout={layout} onApply={applyTemplate} onInsert={insertTemplateSections} />
               <h3 className="text-sm font-semibold">Search and social sharing</h3>
               {Object.entries({ meta_title: 'Search title', meta_description: 'Search description', meta_keywords: 'Meta keywords', og_image_url: 'Social image URL' }).map(([key, name]) =>
                 <EditInput key={key} label={name} value={String(draft.fields[key] ?? row[key] ?? '')} maxLength={1000} onChange={(value) => updateField(key, value)} />)}
@@ -432,6 +488,12 @@ export function LocationVisualBuilder({ row, path, shared = false, onSaved, open
           </>}
           {panel === 'style' && <>
             <h3 className="admin-section-title">{label(item)}</h3>
+            {styleDevice === 'base' && <>
+              <SectionColor label="Background color" fallback="#ffffff" value={item.style.backgroundColor ?? ''}
+                onChange={(backgroundColor) => updateItem({ style: { ...item.style, backgroundColor } })} />
+              <SectionColor label="Heading color" fallback="#111827" value={item.style.headingColor ?? ''}
+                onChange={(headingColor) => updateItem({ style: { ...item.style, headingColor } })} />
+            </>}
             {item.id !== 'hero' && <DeviceVisibility value={item.style.device}
               onChange={(device) => updateItem({ style: { ...item.style, device } })} />}
             <Choice label="Edit styles for" value={styleDevice} options={{ base: 'All devices', ...SCREEN_LABELS }}
@@ -461,16 +523,13 @@ export function LocationVisualBuilder({ row, path, shared = false, onSaved, open
             {Object.entries(fields).map(([key, name]) => <EditInput key={key} label={name} value={String(draft.fields[key] ?? row[key] ?? '')}
               multiline={/para|body|conclusion|subheading|disclaimer/.test(key)} maxLength={7000} onChange={(value) => updateField(key, value)} />)}
             {!shared && item.id === 'hero' && <BrandImageButton onSelect={(media) => update({ ...draft, fields: { ...draft.fields, hero_image_url: media.public_url, hero_image_alt: media.alt_text ?? media.title ?? '', hero_image_meta: toImageMeta(media) } })} />}
-            {Object.entries(COPY[item.id] ?? {}).map(([key, name]) => <EditInput key={key} label={name} value={layout.design.copy[key as keyof LocationDesign['copy']] ?? ''}
-              multiline={/Body|Note|Intro/.test(key)} maxLength={2000} onChange={(value) => updateDesign({ copy: { ...layout.design.copy, [key]: value } })} />)}
+            {Object.entries(COPY[item.id] ?? {}).filter(([key]) => !key.startsWith('heroBooking') || layout.design.heroPanel === 'booking')
+              .map(([key, name]) => <EditInput key={key} label={name} value={layout.design.copy[key as keyof LocationDesign['copy']] ?? ''}
+                multiline={/Body|Note|Intro|BookingText/.test(key)} maxLength={2000} onChange={(value) => updateDesign({ copy: { ...layout.design.copy, [key]: value } })} />)}
             {Object.entries(lists).map(([key, name]) => <Repeater key={key} label={name} value={draft.fields[key] ?? originalFields[key]} keys={LOCATION_LIST_KEYS[key as keyof typeof LOCATION_LIST_KEYS]} onChange={(value) => updateField(key, value)} />)}
             {item.id === 'trust' && <>
               <Toggle value={layout.design.trust === null} onChange={(useDefault) => updateDesign({ trust: useDefault ? null : [] })}>Use default badges</Toggle>
               {layout.design.trust !== null && <Repeater label="Badges" value={layout.design.trust} keys={['label', 'icon']} onChange={(trust) => updateDesign({ trust: trust as LocationDesign['trust'] })} />}
-            </>}
-            {item.id === 'hero' && !shared && <>
-              <Toggle value={layout.design.crumbs === null} onChange={(useDefault) => updateDesign({ crumbs: useDefault ? null : [] })}>Use generated breadcrumbs</Toggle>
-              {layout.design.crumbs !== null && <Repeater label="Breadcrumbs" value={layout.design.crumbs} keys={['name', 'url']} limit={12} onChange={(crumbs) => updateDesign({ crumbs: crumbs as LocationDesign['crumbs'] })} />}
             </>}
             {item.id === 'towing_guide' && <>
               <Toggle value={layout.design.guide === null} onChange={(useDefault) => updateDesign({ guide: useDefault ? null : [] })}>Use default towing rows</Toggle>
@@ -480,13 +539,18 @@ export function LocationVisualBuilder({ row, path, shared = false, onSaved, open
                 keys={['label']} onChange={(value) => updateDesign({ guideDetails: value.map((entry) => entry.label) })} />}
             </>}
             {item.widget && <>
+              {item.widget === 'cities' && <p className="text-xs text-slate-400">Uses the published city coverage from the homepage.</p>}
+              {item.widget === 'booking-form' && <p className="text-xs text-slate-400">Uses the Fiixup booking form and published booking cities. Preview submissions are disabled.</p>}
+              {item.widget === 'editorial' && <LinkOptionsProvider>
+                <BlockEditor serviceTools blocks={editableBlocks(item.blocks)} onChange={(blocks) => updateItem({ blocks })} />
+              </LinkOptionsProvider>}
               {item.widget !== 'divider' && <EditInput label={item.widget === 'html' ? 'HTML markup' : 'Section text'} value={item.body ?? ''} multiline
                 maxLength={item.widget === 'html' ? 12000 : 4000} onChange={(body) => updateItem({ body })} />}
               {item.widget === 'html' && <p className="text-xs text-slate-400">Supports formatted text, links, tables and disclosure sections. Scripts, forms and inline CSS are removed.</p>}
               {item.widget === 'video' && <EditInput label="YouTube video URL or ID" value={item.items?.[0]?.href ?? ''} maxLength={1000}
                 onChange={(href) => updateItem({ items: [{ title: item.heading, body: '', href }] })} />}
               {['image', 'cards', 'buttons', 'accordion', 'checklist'].includes(item.widget) &&
-                <Repeater label={WIDGET_LABELS[item.widget]} value={item.items} keys={item.widget === 'buttons' ? ['title', 'href'] : item.widget === 'accordion' || item.widget === 'checklist' ? ['title', 'body'] : ['title', 'body', 'href']}
+                <Repeater label={WIDGET_LABELS[item.widget]} value={item.items} keys={item.widget === 'buttons' ? ['title', 'href'] : item.widget === 'accordion' || item.widget === 'checklist' ? ['title', 'body'] : item.widget === 'cards' ? ['title', 'body', 'href', 'icon'] : ['title', 'body', 'href']}
                   limit={item.widget === 'image' ? 1 : MAX_LOCATION_ITEMS} onChange={(items) => updateItem({ items: items as LocationSection['items'] })} />}
               {item.widget === 'image' && <BrandImageButton onSelect={(media) => updateItem({ items: [{ title: media.alt_text ?? media.title ?? '', body: item.items?.[0]?.body ?? '', href: media.public_url }] })} />}
               <div className="flex flex-wrap gap-2">
@@ -498,7 +562,7 @@ export function LocationVisualBuilder({ row, path, shared = false, onSaved, open
           </>}
         </div>
       </fieldset>
-      <Preview key={samplePath} path={samplePath} row={row} draft={draft} selected={panel === 'page' ? 'hero' : item.id} shared={shared} />
+      <LocationDraftPreviewFrame key={samplePath} path={samplePath} row={row} draft={draft} selected={panel === 'page' ? 'hero' : item.id} shared={shared} />
     </div>
   </div>
 }
