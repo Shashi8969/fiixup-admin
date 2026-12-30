@@ -17,7 +17,7 @@ export default function LocationServicesPage() {
   const [showCreate, setShowCreate] = useState(false)
 
   const [error, setError] = useState('')
-  const [cities, setCities] = useState([{ slug: 'bangalore', name: 'Bengaluru' }])
+  const [cities, setCities] = useState([{ slug: 'bangalore', name: 'Bangalore' }])
 
   useEffect(() => {
     let live = true

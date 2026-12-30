@@ -208,7 +208,7 @@ function defaults(row: BrandSeed): BrandLayout {
     ...(royalEnfield ? [make("cities", {
       body: "Choose your city for local service details. Share your neighbourhood or PIN code so Fiixup can confirm doorstep availability.",
       items: [
-        itemOf("Bengaluru", "See the Bengaluru Royal Enfield guide for what you can book at home and when a workshop visit makes sense.", "/bangalore/royal-enfield-service-bangalore"),
+        itemOf("Bangalore", "See the Bangalore Royal Enfield guide for what you can book at home and when a workshop visit makes sense.", "/bangalore/royal-enfield-service-bangalore"),
         itemOf("Chennai", "Check local bike service options and share parking or apartment access details when booking.", "/chennai/services/bike"),
         itemOf("Hyderabad", "Browse local bike services and confirm technician availability at your address.", "/hyderabad/services/bike"),
         itemOf("Mumbai", "See what a doorstep bike service covers and confirm access to a suitable work area.", "/mumbai/bike-service-at-home"),

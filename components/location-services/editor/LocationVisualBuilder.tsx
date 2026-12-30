@@ -449,7 +449,7 @@ export function LocationVisualBuilder({ row, path, shared = false, onSaved, open
               onClick={() => setPanel(tab)} className={'admin-btn-secondary capitalize ' + (panel === tab ? 'border-blue-400 text-blue-300' : '')}>{tab === 'page' ? 'Page design' : tab}</button>)}
           </nav>
           {panel === 'page' && <>
-            {shared && <Choice label="Preview example" value={samplePath} options={{ '/bangalore/bike-service-near-me': 'Bengaluru bike service', '/bangalore/hsr-layout/bike-towing-near-me': 'HSR Layout bike towing' }} onChange={setSamplePath} />}
+            {shared && <Choice label="Preview example" value={samplePath} options={{ '/bangalore/bike-service-near-me': 'Bangalore bike service', '/bangalore/hsr-layout/bike-towing-near-me': 'HSR Layout bike towing' }} onChange={setSamplePath} />}
             {!shared && <Toggle value={layout.design.inherit} onChange={(inherit) => updateDesign({ inherit })}>Use shared design</Toggle>}
             {!shared && <Link href="/location-services/shared-design" target="_blank" rel="noreferrer" className="text-sm text-blue-300 underline">Edit the shared design</Link>}
             <Choice label="Page theme" value={layout.design.theme ?? ''} options={choices(LOCATION_THEMES)} empty="Use default" onChange={(value) => updateDesign({ theme: (value || undefined) as LocationDesign['theme'] })} />

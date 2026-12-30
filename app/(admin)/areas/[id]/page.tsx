@@ -57,7 +57,7 @@ const TABS = [
   { id: 'faqs',        label: 'FAQs'        },
   { id: 'seo_content', label: 'SEO Content' },
   { id: 'schema',      label: 'Schema'      },
-  { id: 'layout',      label: 'Page Layout' },
+  { id: 'layout',      label: 'Visual Builder' },
   { id: 'preview',     label: 'Preview'     },
   { id: 'indexing',    label: 'Indexing'    },
 ] as const
@@ -491,13 +491,15 @@ export default function AreaEditorPage() {
 
       {/* ══════════════ PAGE LAYOUT ══════════════ */}
       {tab === 'layout' && (
-        <div className="admin-card p-6">
-          <h2 className="admin-section-title mb-1">Page Layout</h2>
+        <div className="admin-card p-4 sm:p-6">
+          <h2 className="admin-section-title mb-2">Elementor-Style Visual Builder</h2>
           <AreaPageLayoutEditor
             key={JSON.stringify(area.page_layout)}
             value={(Array.isArray(area.page_layout) ? area.page_layout : []) as PageLayoutRow[]}
             onSave={saveLayout}
             saving={savingLayout}
+            liveUrl={liveUrl}
+            areaName={s(area.name)}
           />
         </div>
       )}

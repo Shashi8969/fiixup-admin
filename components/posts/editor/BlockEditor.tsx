@@ -17,6 +17,8 @@ import { TableBlockEditor } from './TableBlockEditor'
 import { BreadcrumbFields } from './BreadcrumbFields'
 import { ButtonGroupFields } from './ButtonGroupFields'
 import { EditorialLibrary } from './EditorialLibrary'
+import { RealReviewsPicker } from './RealReviewsPicker'
+import { Star } from 'lucide-react'
 
 const BLOCK_TYPES = [
   { type: 'heading',      icon: Type,          label: 'Heading',      color: 'text-purple-400' },
@@ -50,6 +52,7 @@ export function BlockEditor({ blocks, onChange, serviceTools = false, maxBlocks 
 }) {
   const [showPicker, setShowPicker] = useState<number | null>(null)
   const [libraryTarget, setLibraryTarget] = useState<{ blockId?: string }>()
+  const [showReviewsPicker, setShowReviewsPicker] = useState(false)
   const libraryTop = useRef<HTMLDivElement>(null)
   const remaining = Math.max(0, maxBlocks - blocks.length)
 
@@ -74,11 +77,54 @@ export function BlockEditor({ blocks, onChange, serviceTools = false, maxBlocks 
       <div ref={libraryTop} className="flex scroll-mt-20 flex-wrap gap-2">
         <button type="button" className="admin-btn-secondary" aria-expanded={Boolean(libraryTarget)}
           onClick={() => setLibraryTarget(libraryTarget ? undefined : {})}><LibraryBig size={14} /> Block library</button>
+        {!serviceTools && (
+          <>
+            <button type="button" className="admin-btn-secondary" disabled={remaining < 9}
+              onClick={() => insert(blogSeoStarter(), blocks.length - 1)}>
+              <Plus size={14} /> SEO blog starter
+            </button>
+            <button type="button" className="admin-btn-secondary" disabled={remaining < 16}
+              onClick={() => insert(cityGuideStarter(), blocks.length - 1)}>
+              <Route size={14} /> City guide starter (2027)
+            </button>
+            <button type="button" className="admin-btn-secondary" disabled={remaining < 1}
+              onClick={() => insert([priceTablePreset()], blocks.length - 1)}>
+              <Table size={14} /> Price table
+            </button>
+            <button type="button" className="admin-btn-secondary" disabled={remaining < 1}
+              onClick={() => insert([comparisonPreset()], blocks.length - 1)}>
+              <BarChart3 size={14} /> Comparison
+            </button>
+            <button type="button" className="admin-btn-secondary" disabled={remaining < 1}
+              onClick={() => insert([symptomTablePreset()], blocks.length - 1)}>
+              <AlertTriangle size={14} /> Symptom table
+            </button>
+            <button type="button" className="admin-btn-secondary" disabled={remaining < 1}
+              onClick={() => setShowReviewsPicker((v) => !v)}>
+              <Star size={14} className="text-amber-400" /> Real reviews
+            </button>
+          </>
+        )}
         {serviceTools && <button type="button" className="admin-btn-secondary" disabled={remaining < 8}
           onClick={() => insert(serviceGuideStarter(), blocks.length - 1)}>
           <Plus size={14} /> Add service guide starter
         </button>}
       </div>
+      {showReviewsPicker && (
+        <RealReviewsPicker
+          onClose={() => setShowReviewsPicker(false)}
+          onInsert={(picked) => {
+            insert([{
+              _id: uid(),
+              type: 'reviews',
+              items: picked.map(({ name, area, vehicle, rating, body, source }) => ({
+                name, area, vehicle, rating, body, source,
+              })),
+            } as Block], blocks.length - 1)
+            setShowReviewsPicker(false)
+          }}
+        />
+      )}
       {libraryTarget && <EditorialLibrary
         selection={libraryTarget.blockId ? blocks.filter(({ _id }) => _id === libraryTarget.blockId) : blocks}
         serviceTools={serviceTools} available={remaining}
@@ -107,6 +153,116 @@ export function BlockEditor({ blocks, onChange, serviceTools = false, maxBlocks 
       ))}
     </div>
   )
+}
+
+function cityGuideStarter(): Block[] {
+  return [
+    { type: 'feature_grid', columns: 4, theme: 'blue', items: [
+      { icon: 'IndianRupee', title: '₹299–₹399 Token', content: 'Distance & time based booking token' },
+      { icon: 'Clock', title: '20 Min Target ETA', content: 'Varies by live traffic & availability' },
+      { icon: 'Phone', title: '24/7 Support', content: 'Call +91 8197459732' },
+      { icon: 'Shield', title: 'Upfront Quotes', content: 'Extra work approved before repair' },
+    ] },
+    { type: 'box', theme: 'blue', icon: 'Info', title: 'Before You Book', content: 'Replace this line with your city summary and link directly to /{city}, /{city}/car-mechanic-near-me, and /contact.' },
+    { type: 'table_of_contents', label: "Inside This City Driver's Guide" },
+    { type: 'heading', level: 2, content: '1. Why Drivers in [City] Choose Doorstep Repair' },
+    { type: 'paragraph', content: 'Describe local traffic, apartment basements, weather, and parking conditions honestly.' },
+    { type: 'heading', level: 2, content: '2. Local Breakdown Triggers & Warning Signs' },
+    { type: 'feature_grid', columns: 2, theme: 'amber', items: [
+      { icon: 'CloudRain', title: 'Rain & Waterlogging', content: 'Add flooded stretches or underpasses.' },
+      { icon: 'AlertTriangle', title: 'Potholes & Tyre Wear', content: 'Add major expressways or arterial roads.' },
+      { icon: 'BatteryCharging', title: 'Battery & Electricals', content: 'Traffic, heat, or humidity battery drain.' },
+      { icon: 'Thermometer', title: 'AC & Overheating', content: 'Crawling jams & cooling-fan stress.' },
+    ] },
+    { type: 'heading', level: 2, content: '3. 2027 Verified Starting Rates' },
+    priceTablePreset(),
+    { type: 'heading', level: 2, content: "4. Breakdown Do's & Costly Mistakes to Avoid" },
+    { type: 'pros_cons', pros: ['Park safely with hazards on before calling.', 'Confirm the ₹299–₹399 token & estimated repair quote first.', 'Share a photo or short video on WhatsApp for faster diagnosis.'], cons: ['Never crank a stalled vehicle inside standing water.', 'Avoid driving on a completely flat tyre or overheating engine.', 'Do not accept unitemized lump-sum parts quotes.'] },
+    { type: 'heading', level: 2, content: '5. Neighborhood Coverage Across [City]' },
+    { type: 'feature_grid', columns: 2, theme: 'slate', items: [
+      { icon: 'MapPin', title: 'Zone 1 — [Suburbs]', content: 'List key localities & landmarks.' },
+      { icon: 'MapPin', title: 'Zone 2 — [IT Corridor]', content: 'List key localities & landmarks.' },
+    ] },
+    { type: 'heading', level: 2, content: '6. How Doorstep Service Works (Step-by-Step)' },
+    { type: 'steps', items: [
+      { title: 'Share Vehicle Model & Location Pin', description: 'Call +91 8197459732 or book online at fiixup.in/contact.' },
+      { title: 'Fault-Led On-Site Diagnosis', description: 'Technician inspects voltage, tyres, leaks, or warning lights first.' },
+      { title: 'Approve Quote Before Work', description: 'Repair scope, parts, and charges are confirmed before paid work.' },
+      { title: 'Repair Check or Towing Recovery', description: 'Completed on-site, or safe towing arranged if workshop gear is needed.' },
+    ] },
+    { type: 'heading', level: 2, content: '7. Frequently Asked Questions' },
+    { type: 'faq', items: [
+      { question: 'What is the booking token amount?', answer: 'Bookings start with a ₹299 or ₹399 token depending on distance and time. Repair or part charges are separate and confirmed before work begins.' },
+      { question: 'What is the typical arrival time?', answer: 'Our average target ETA is 20 minutes, though actual arrival depends on traffic, weather, and technician availability.' },
+    ] },
+    { type: 'cta', heading: 'Need a Mechanic in [City] Right Now?', subtext: 'Call +91 8197459732 · 20-min target ETA · ₹299–₹399 booking token.', buttonText: 'Call +91 8197459732', buttonHref: 'tel:+918197459732' },
+  ].map((entry) => ({ ...entry, _id: uid() }))
+}
+
+function blogSeoStarter(): Block[] {
+  return [
+    { type: 'box', theme: 'blue', icon: 'Sparkles', title: 'Quick Answer', content: 'Write a 2–3 sentence direct answer so readers and Google AI Overviews understand the takeaway immediately.' },
+    { type: 'table_of_contents', label: 'In this guide' },
+    { type: 'heading', level: 2, content: 'Key Causes / Checklist' },
+    { type: 'feature_grid', columns: 3, theme: 'blue', items: [
+      { icon: 'Wrench', title: 'Check 1', content: 'Short practical check.' },
+      { icon: 'BatteryCharging', title: 'Check 2', content: 'Short practical check.' },
+      { icon: 'Clock', title: 'Check 3', content: 'Short practical check.' },
+    ] },
+    { type: 'heading', level: 2, content: 'Doorstep vs Garage Comparison' },
+    comparisonPreset(),
+    { type: 'heading', level: 2, content: 'Frequently Asked Questions' },
+    { type: 'faq', items: [{ question: 'How much does it cost?', answer: 'Bike puncture ₹599, car puncture ₹699, bike jumpstart ₹699, car jumpstart ₹799, bike towing ₹799+, car towing ₹1,299+. Booking token ₹299–₹399.' }] },
+    { type: 'cta', heading: 'Need Doorstep Help Today?', subtext: '20-min target ETA (varies by traffic). Book with ₹299–₹399 token.', buttonText: 'Book Now', buttonHref: '/contact#contact-form' },
+  ].map((entry) => ({ ...entry, _id: uid() }))
+}
+
+function priceTablePreset(): Block {
+  return {
+    _id: uid(),
+    type: 'table',
+    caption: 'Fiixup Verified Starting Prices (2026)',
+    headers: ['Service', 'Starting Price', 'Notes'],
+    rows: [
+      ['Bike Tyre Puncture', '₹599', 'Tubeless & tube-type doorstep'],
+      ['Car Tyre Puncture', '₹699', 'Extra damage quoted upfront'],
+      ['Bike Jumpstart', '₹699', '24/7 doorstep battery boost'],
+      ['Car Jumpstart', '₹799', '24/7 doorstep battery boost'],
+      ['Bike Towing', '₹799+', 'Depends on km distance'],
+      ['Car Towing', '₹1,299+', 'Depends on km distance'],
+    ],
+    design: { theme: 'slate', striped: true },
+  }
+}
+
+function comparisonPreset(): Block {
+  return {
+    _id: uid(),
+    type: 'comparison',
+    featureHeading: 'Factor',
+    headers: ['Doorstep Mechanic', 'Traditional Garage'],
+    rows: [
+      { label: 'Convenience', values: ['Home, office, or roadside', 'Drop-off & pickup needed'] },
+      { label: 'Best for', values: ['Puncture, battery, basic service, diagnosis', 'Heavy engine, lift, paint & body work'] },
+      { label: 'Target ETA', values: ['~20 min target (varies by traffic)', 'Appointment / queue wait'] },
+    ],
+    design: { theme: 'blue', striped: true },
+  }
+}
+
+function symptomTablePreset(): Block {
+  return {
+    _id: uid(),
+    type: 'table',
+    caption: 'Quick Symptom → Cause → Action Guide',
+    headers: ['Symptom', 'Likely Cause', 'Recommended Action'],
+    rows: [
+      ['Dashboard dim, clicks on start', 'Weak / drained battery', 'Book doorstep jumpstart'],
+      ['Flat tyre after overnight park', 'Nail puncture or valve leak', 'Do not drive on flat; book puncture repair'],
+      ['Engine overheating / smoke', 'Coolant leak or fan failure', 'Stop safely and request towing'],
+    ],
+    design: { theme: 'amber', striped: true },
+  }
 }
 
 function serviceGuideStarter(): Block[] {
@@ -140,11 +296,11 @@ function AddBlockRow({ onAdd, open, onToggle, serviceTools }: {
         <div className="flex-1 h-px bg-[#2a2d3e]" />
       </div>
       {open && (
-        <div className="absolute top-8 left-0 z-20 w-72 max-w-full rounded-2xl border border-[#2a2d3e] bg-[#1a1d27] p-3 shadow-xl">
-          <input className="admin-input mb-2" type="search" aria-label="Search block types" placeholder="Search blocks…" value={search}
+        <div className="absolute top-8 left-0 z-20 w-[22rem] sm:w-[27rem] max-w-full rounded-2xl border border-[#2a2d3e] bg-[#1a1d27] p-3 shadow-xl">
+          <input className="admin-input mb-2" type="search" aria-label="Search block types" placeholder="Search 24 rich UI blocks…" value={search}
             onChange={(event) => setSearch(event.target.value)} />
           {!options.length && <p className="text-xs text-slate-400">No matching blocks.</p>}
-          <div className="grid grid-cols-2 gap-1">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1">
             {options.map(({ type, icon: Icon, label, color }) => (
               <button type="button" key={type} onClick={() => onAdd(type)}
                 className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-[#2a2d3e] text-left transition-colors">

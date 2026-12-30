@@ -10,7 +10,7 @@ export const HOME_COPY = {
   heroFeatures: ["Book at home, at work or on the roadside", "Know the visit charge before you confirm"],
   formTitle: "Request a mechanic",
   formSubtitle: "Share your city, locality and vehicle issue. We’ll confirm availability, charges and the estimated arrival time.",
-  aboutHeading: "Doorstep mechanics with Bengaluru workshop roots",
+  aboutHeading: "Doorstep mechanics with Bangalore workshop roots",
   aboutIntro: "Fiixup grew out of Quick Mechanic, a workshop established in HSR Layout, Bengaluru. We started Fiixup in 2020 to bring car and bike repairs to people at home, at work and on the roadside.",
   aboutDetails: "If your vehicle won’t start, has a flat tyre or needs routine maintenance, we’ll check what a mechanic can do at your location. When the repair needs workshop equipment or an on-site visit isn’t suitable, our team can discuss a tow or the next service option.",
   coverageHeading: "Find doorstep mechanics and roadside help in your city",
