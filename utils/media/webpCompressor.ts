@@ -18,9 +18,9 @@ export type PreparedImageUpload = {
 }
 
 export const DEFAULT_WEBP_COMPRESSION_SETTINGS: WebpCompressionSettings = {
-  enabled: false,
-  quality: 82,
-  maxWidth: 1600,
+  enabled: true,
+  quality: 80,
+  maxWidth: 1200,
 }
 
 const WEBP_SOURCE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg'])

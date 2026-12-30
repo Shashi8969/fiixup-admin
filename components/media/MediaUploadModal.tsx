@@ -4,6 +4,7 @@ import type { RefObject } from 'react'
 import { clsx } from 'clsx'
 import { Loader2, Upload, X, Zap } from 'lucide-react'
 import { FOLDERS, type UploadForm, type WebpUploadSettings } from '@/components/media/types'
+import { IMAGE_PRESETS, type ImageOutputFormat } from '@/utils/media/imageOptimizer'
 
 type Props = {
   fileRef: RefObject<HTMLInputElement | null>
@@ -13,6 +14,8 @@ type Props = {
   setUploadForm: React.Dispatch<React.SetStateAction<UploadForm>>
   webpSettings: WebpUploadSettings
   setWebpSettings: React.Dispatch<React.SetStateAction<WebpUploadSettings>>
+  outputFormat?: ImageOutputFormat
+  setOutputFormat?: (format: ImageOutputFormat) => void
   uploading: boolean
   onClose: () => void
   onUpload: (files: FileList | null) => void
@@ -26,6 +29,8 @@ export function MediaUploadModal({
   setUploadForm,
   webpSettings,
   setWebpSettings,
+  outputFormat = 'webp',
+  setOutputFormat,
   uploading,
   onClose,
   onUpload,
@@ -66,9 +71,9 @@ export function MediaUploadModal({
                   <Zap className="w-4 h-4 text-amber-400" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-[#e2e8f0]">Compress PNG/JPG to WebP</p>
+                  <p className="text-sm font-semibold text-[#e2e8f0]">Auto-Compress &amp; Convert Format</p>
                   <p className="text-xs text-[#6b7280] mt-0.5">
-                    Keeps the same file name base and uploads as .webp. Example: car-photo.png → car-photo.webp
+                    ON by default · strips EXIF metadata · keeps clean SEO filenames.
                   </p>
                 </div>
               </div>
@@ -90,7 +95,41 @@ export function MediaUploadModal({
             </div>
 
             {webpSettings.enabled && (
-              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-[#1e2535]">
+              <div className="space-y-3 pt-2 border-t border-[#1e2535]">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="admin-label mb-1 block">Output Format</label>
+                    <select
+                      value={outputFormat}
+                      onChange={(e) => setOutputFormat?.(e.target.value as ImageOutputFormat)}
+                      className="admin-input text-xs py-1.5"
+                    >
+                      <option value="webp">WebP (Recommended)</option>
+                      <option value="avif">AVIF (Auto WebP fallback)</option>
+                      <option value="jpeg">JPEG</option>
+                      <option value="png">PNG</option>
+                      <option value="original">Original</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="admin-label mb-1 block">SEO Size Preset</label>
+                    <select
+                      defaultValue="blog"
+                      onChange={(e) => {
+                        const preset = IMAGE_PRESETS.find((p) => p.id === e.target.value)
+                        if (!preset) return
+                        setWebpSettings((p) => ({ ...p, quality: preset.quality, maxWidth: preset.maxWidth }))
+                        setOutputFormat?.(preset.format)
+                      }}
+                      className="admin-input text-xs py-1.5"
+                    >
+                      {IMAGE_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>{p.label} ({p.maxWidth}px)</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="admin-label mb-1 block">
                     Quality: <span className="text-white">{webpSettings.quality}%</span>
@@ -121,6 +160,7 @@ export function MediaUploadModal({
                   />
                   <div className="flex justify-between text-xs text-[#6b7280] mt-0.5"><span>400px</span><span>2400px</span></div>
                 </div>
+              </div>
               </div>
             )}
           </div>
