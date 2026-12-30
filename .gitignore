@@ -3,3 +3,4 @@
 /.next-dev
 /supabase/.temp/
 /node_modules
+/.claude

@@ -38,10 +38,12 @@ const STATUS_ICON: Record<CheckStatus, React.ReactNode> = {
 
 const PAGE_TYPE_LABEL: Record<string, string> = {
   home: 'Homepage',
-  city_hub: 'City',
+  city_hub: 'City Hub',
+  area_hub: 'Area Hub',
   area_service: 'Area Service',
   city_service: 'City Service',
   city_service_category: 'Category Page',
+  global_service: 'Global Service',
   post: 'Blog Post',
 }
 
@@ -199,6 +201,32 @@ export function SeoHealthSection() {
             ))}
           </div>
         </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2 items-center">
+        {(
+          [
+            { key: 'all', label: `All (${pages.length})` },
+            { key: 'D', label: `Critical D (${summary.grades.D})` },
+            { key: 'C', label: `Needs Work C (${summary.grades.C})` },
+            { key: 'B', label: `Good B (${summary.grades.B})` },
+            { key: 'A', label: `Excellent A (${summary.grades.A})` },
+          ] as { key: 'all' | Grade; label: string }[]
+        ).map((pill) => (
+          <button
+            key={pill.key}
+            type="button"
+            onClick={() => setGradeFilter(pill.key)}
+            className={clsx(
+              'px-3 py-1.5 rounded-full text-xs font-medium border transition-colors',
+              gradeFilter === pill.key
+                ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
+                : 'bg-[#1a1d27] text-[#cbd5e1] border-[#2a2d3e] hover:border-blue-500/50 hover:text-white'
+            )}
+          >
+            {pill.label}
+          </button>
+        ))}
       </div>
 
       <div className="flex flex-wrap gap-3 items-center">

@@ -5,6 +5,7 @@ const config: Config = {
     './app/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
     './lib/**/*.{js,ts,jsx,tsx,mdx}',
+    './node_modules/flowbite/**/*.js',
   ],
   theme: {
     extend: {
@@ -25,7 +26,15 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  // Scoped daisyUI config so existing dark admin theme is never overridden.
+  // Use `daisy-btn`, `daisy-card`, etc. alongside standard Tailwind classes.
+  daisyui: {
+    prefix: 'daisy-',
+    base: false,
+    themes: false,
+    logs: false,
+  },
+  plugins: [require('daisyui'), require('flowbite/plugin')],
 }
 
 export default config

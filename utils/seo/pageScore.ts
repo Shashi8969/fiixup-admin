@@ -70,6 +70,25 @@ export function scorePage(row: SeoPageRow, signals: PageSignals): PageScoreResul
       status: status === 'good' ? 'pass' : status === 'over' ? 'fail' : 'warn',
       message: `${title.length} characters — ideal is ${META_LIMITS.title.idealMin}-${META_LIMITS.title.idealMax}.`,
     })
+    const looksTruncated = /[|\-–—]\s*$/.test(title)
+    checks.push({
+      id: 'title_clean', group: 'critical', weight: 6, label: 'Title is not truncated',
+      status: looksTruncated ? 'fail' : 'pass',
+      message: looksTruncated
+        ? 'Meta title ends with a dangling separator (|, -, —). Finish or remove it.'
+        : 'Meta title formatting looks clean.',
+    })
+  }
+  const canonical = (row.canonical_url ?? '').trim()
+  if (canonical) {
+    const hasBadSlash = /([^:])\/\/+/.test(canonical) || (/^https?:\/\/[^/]+\/.+\/$/.test(canonical))
+    checks.push({
+      id: 'canonical_clean', group: 'critical', weight: 5, label: 'Canonical URL format is clean',
+      status: hasBadSlash ? 'fail' : 'pass',
+      message: hasBadSlash
+        ? 'Canonical URL has double slashes or a trailing slash — normalize it.'
+        : 'Canonical URL has no double or trailing slashes.',
+    })
   }
   if (description) {
     const status = getMetaStatus(description, 'description')
@@ -77,6 +96,14 @@ export function scorePage(row: SeoPageRow, signals: PageSignals): PageScoreResul
       id: 'description_length', group: 'quality', weight: 8, label: 'Description length is ideal',
       status: status === 'good' ? 'pass' : status === 'over' ? 'fail' : 'warn',
       message: `${description.length} characters — ideal is ${META_LIMITS.description.idealMin}-${META_LIMITS.description.idealMax}.`,
+    })
+    const hasStalePrice = /₹\s?249|₹\s?299\s+onwards|₹\s?499|Rs\.?\s?699/i.test(description)
+    checks.push({
+      id: 'description_price_guard', group: 'quality', weight: 4, label: 'Verified pricing wording',
+      status: hasStalePrice ? 'warn' : 'pass',
+      message: hasStalePrice
+        ? 'Check pricing: Bike puncture ₹599, Car puncture ₹699, Bike jumpstart ₹699, Car jumpstart ₹799, Bike towing ₹799+, Car towing ₹1,299+, token ₹299–₹399.'
+        : 'No outdated price patterns detected.',
     })
   }
 
